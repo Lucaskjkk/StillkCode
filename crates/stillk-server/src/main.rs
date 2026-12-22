@@ -1,4 +1,5 @@
 mod providers;
+mod repos;
 mod terminal;
 
 use std::net::SocketAddr;
@@ -135,7 +136,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/health", get(health))
         .route("/api/workspace", get(get_workspace).post(open_workspace))
         .route("/api/open/file", post(open_file))
+        .route("/api/dialog/file", post(dialog_file))
+        .route("/api/dialog/folder", post(dialog_folder))
         .route("/api/repos/connect", post(connect_repo))
+        .route("/api/repos/hosts", get(list_repo_hosts).post(connect_repo_host))
+        .route("/api/repos/hosts/{id}/repos", get(list_host_repos))
+        .route("/api/repos/hosts/{id}/delete", post(delete_repo_host))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/files", get(list_files))
         .route("/api/files/read", get(read_file))
@@ -190,6 +196,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/providers/catalog", get(provider_catalog))
         .route("/api/providers", get(list_providers).post(save_provider))
         .route("/api/providers/{id}/activate", post(activate_provider))
+        .route("/api/providers/{id}/enabled", post(set_provider_enabled))
+        .route("/api/providers/{id}/check", post(check_provider))
         .route("/api/providers/{id}/delete", post(delete_provider))
         .route("/api/git/push", post(git_push))
         .route("/api/train/sample", post(train_sample))
@@ -356,24 +364,75 @@ async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>
     })))
 }
 
+async fn dialog_file() -> ApiResult<Value> {
+    pick_dialog(false).await
+}
+
+async fn dialog_folder() -> ApiResult<Value> {
+    pick_dialog(true).await
+}
+
+async fn pick_dialog(folder: bool) -> ApiResult<Value> {
+    let picked = tokio::task::spawn_blocking(move || native_dialog(folder))
+        .await
+        .map_err(|err| EngineError::msg(err.to_string()))??;
+    match picked {
+        Some(path) => Ok(Json(json!({ "path": path }))),
+        None => Ok(Json(json!({ "cancelled": true }))),
+    }
+}
+
+fn native_dialog(folder: bool) -> stillk_engine::Result<Option<String>> {
+    let script = if folder {
+        "Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = 'Abrir pasta'; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $dialog.SelectedPath }"
+    } else {
+        "Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.OpenFileDialog; $dialog.Title = 'Abrir arquivo'; $dialog.Filter = 'Todos os arquivos|*.*'; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $dialog.FileName }"
+    };
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .output()
+        .map_err(|err| EngineError::msg(format!("não foi possível abrir o seletor: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(EngineError::msg(if stderr.trim().is_empty() {
+            "o seletor de arquivos falhou".into()
+        } else {
+            stderr.trim().to_string()
+        }));
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if path.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(path))
+    }
+}
+
 #[derive(Deserialize)]
 struct ConnectRepoBody {
     url: String,
+    host_id: Option<String>,
 }
 
 async fn connect_repo(
     State(state): State<AppState>,
     Json(body): Json<ConnectRepoBody>,
 ) -> ApiResult<Value> {
-    let url = body.url.trim().to_string();
-    if url.is_empty() {
+    let public_url = repos::public_clone_url(body.url.trim());
+    if public_url.is_empty() {
         return Err(EngineError::msg("informe a URL do repositório").into());
     }
-    let data_dir = {
+    let (data_dir, clone_url) = {
         let guard = state.inner.lock();
-        guard.data_dir.clone()
+        let clone_url = if let Some(host_id) = body.host_id.as_deref() {
+            let host = guard.store.repo_host_auth(host_id)?;
+            repos::authenticated_clone_url(&host.kind, &public_url, &host.token)
+        } else {
+            public_url.clone()
+        };
+        (guard.data_dir.clone(), clone_url)
     };
-    let cloned = tokio::task::spawn_blocking(move || clone_repo(&data_dir, &url))
+    let cloned = tokio::task::spawn_blocking(move || clone_repo(&data_dir, &clone_url, &public_url))
         .await
         .map_err(|err| EngineError::msg(err.to_string()))??;
     let mut guard = state.inner.lock();
@@ -382,8 +441,75 @@ async fn connect_repo(
     Ok(Json(json!({ "path": cloned.display().to_string() })))
 }
 
-fn clone_repo(data_dir: &Path, url: &str) -> stillk_engine::Result<PathBuf> {
-    let name = repo_name(url);
+async fn list_repo_hosts(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_repo_hosts()?)))
+}
+
+#[derive(Deserialize)]
+struct RepoHostBody {
+    kind: String,
+    token: String,
+    base_url: Option<String>,
+    name: Option<String>,
+}
+
+async fn connect_repo_host(
+    State(state): State<AppState>,
+    Json(body): Json<RepoHostBody>,
+) -> ApiResult<Value> {
+    let kind = body.kind.trim().to_string();
+    let token = body.token.trim().to_string();
+    if token.is_empty() {
+        return Err(EngineError::msg("informe o token da conexão").into());
+    }
+    let base_url = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| repos::default_base(&kind))
+        .trim_end_matches('/')
+        .to_string();
+    if base_url.is_empty() {
+        return Err(EngineError::msg("informe a URL do serviço").into());
+    }
+    let account = repos::verify(&kind, &base_url, &token).await?;
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(kind.as_str())
+        .to_string();
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.save_repo_host(
+        &kind, &name, &base_url, &token, &account
+    )?)))
+}
+
+async fn list_host_repos(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let host = {
+        let guard = state.inner.lock();
+        guard.store.repo_host_auth(&id)?
+    };
+    Ok(Json(json!(repos::list_repos(&host).await?)))
+}
+
+async fn delete_repo_host(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard.store.delete_repo_host(&id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn clone_repo(data_dir: &Path, url: &str, public_url: &str) -> stillk_engine::Result<PathBuf> {
+    let name = repo_name(public_url);
     let dest = data_dir.join("repos").join(&name);
     if dest.exists() {
         return Ok(dest.canonicalize().unwrap_or(dest));
@@ -395,13 +521,16 @@ fn clone_repo(data_dir: &Path, url: &str) -> stillk_engine::Result<PathBuf> {
         .map_err(|err| EngineError::msg(format!("git indisponível: {err}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let safe = stderr.replace(url, "[repo]");
+        let safe = stderr.replace(url, "[repo]").replace(public_url, "[repo]");
         return Err(EngineError::msg(if safe.trim().is_empty() {
             "não foi possível conectar o repositório".into()
         } else {
             safe.trim().to_string()
         }));
     }
+    let _ = std::process::Command::new("git")
+        .args(["-C", dest.to_string_lossy().as_ref(), "remote", "set-url", "origin", public_url])
+        .output();
     Ok(dest.canonicalize().unwrap_or(dest))
 }
 
@@ -1173,6 +1302,32 @@ async fn delete_provider(
     let guard = state.inner.lock();
     guard.store.delete_provider(&id)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ProviderEnabledBody {
+    enabled: bool,
+}
+
+async fn set_provider_enabled(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ProviderEnabledBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.set_provider_enabled(&id, body.enabled)?)))
+}
+
+async fn check_provider(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let provider = {
+        let guard = state.inner.lock();
+        guard.store.provider_auth(&id)?
+    };
+    let status = providers::check(&provider).await?;
+    Ok(Json(json!({ "id": provider.id, "status": status })))
 }
 
 async fn train_sample(State(state): State<AppState>) -> ApiResult<Value> {

@@ -171,6 +171,17 @@ CREATE TABLE IF NOT EXISTS providers (
   model TEXT NOT NULL,
   protocol TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS repo_hosts (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  token TEXT NOT NULL,
+  account TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 "#;
@@ -228,7 +239,29 @@ pub struct Provider {
     pub protocol: String,
     pub has_key: bool,
     pub active: bool,
+    pub enabled: bool,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoHost {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub account: String,
+    pub has_token: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RepoHostAuth {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub token: String,
+    pub account: String,
 }
 
 #[derive(Debug, Clone)]
@@ -378,6 +411,10 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        let _ = conn.execute(
+            "ALTER TABLE providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
         Ok(Self { conn })
     }
 
@@ -1251,7 +1288,7 @@ impl Store {
 
     pub fn list_providers(&self) -> Result<Vec<Provider>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, name, base_url, api_key, model, protocol, active, created_at FROM providers ORDER BY created_at DESC",
+            "SELECT id, kind, name, base_url, api_key, model, protocol, active, enabled, created_at FROM providers ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             let api_key: String = row.get(4)?;
@@ -1264,7 +1301,8 @@ impl Store {
                 protocol: row.get(6)?,
                 has_key: !api_key.is_empty(),
                 active: row.get::<_, i64>(7)? == 1,
-                created_at: row.get(8)?,
+                enabled: row.get::<_, i64>(8)? == 1,
+                created_at: row.get(9)?,
             })
         })?;
         Ok(rows.filter_map(|row| row.ok()).collect())
@@ -1273,7 +1311,7 @@ impl Store {
     pub fn provider_by_name(&self, name: &str) -> Result<Option<ProviderAuth>> {
         self.conn
             .query_row(
-                "SELECT id, kind, name, base_url, api_key, model, protocol FROM providers WHERE name = ?1",
+                "SELECT id, kind, name, base_url, api_key, model, protocol FROM providers WHERE name = ?1 AND enabled = 1",
                 params![name],
                 |row| {
                     Ok(ProviderAuth {
@@ -1349,6 +1387,120 @@ impl Store {
             .execute("DELETE FROM providers WHERE id = ?1", params![id])?;
         if changed == 0 {
             return Err(EngineError::msg("provider não encontrado"));
+        }
+        Ok(())
+    }
+
+    pub fn set_provider_enabled(&self, id: &str, enabled: bool) -> Result<Provider> {
+        let changed = self.conn.execute(
+            "UPDATE providers SET enabled = ?1 WHERE id = ?2",
+            params![if enabled { 1 } else { 0 }, id],
+        )?;
+        if changed == 0 {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
+        self.list_providers()?
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| EngineError::msg("provider não encontrado"))
+    }
+
+    pub fn provider_auth(&self, id: &str) -> Result<ProviderAuth> {
+        self.conn
+            .query_row(
+                "SELECT id, kind, name, base_url, api_key, model, protocol FROM providers WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(ProviderAuth {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        name: row.get(2)?,
+                        base_url: row.get(3)?,
+                        api_key: row.get(4)?,
+                        model: row.get(5)?,
+                        protocol: row.get(6)?,
+                    })
+                },
+            )
+            .map_err(|_| EngineError::msg("provider não encontrado"))
+    }
+
+    pub fn list_repo_hosts(&self) -> Result<Vec<RepoHost>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, base_url, token, account, created_at FROM repo_hosts ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let token: String = row.get(4)?;
+            Ok(RepoHost {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                name: row.get(2)?,
+                base_url: row.get(3)?,
+                account: row.get(5)?,
+                has_token: !token.is_empty(),
+                created_at: row.get(6)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn repo_host_auth(&self, id: &str) -> Result<RepoHostAuth> {
+        self.conn
+            .query_row(
+                "SELECT id, kind, name, base_url, token, account FROM repo_hosts WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(RepoHostAuth {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        name: row.get(2)?,
+                        base_url: row.get(3)?,
+                        token: row.get(4)?,
+                        account: row.get(5)?,
+                    })
+                },
+            )
+            .map_err(|_| EngineError::msg("conexão de repositório não encontrada"))
+    }
+
+    pub fn save_repo_host(
+        &self,
+        kind: &str,
+        name: &str,
+        base_url: &str,
+        token: &str,
+        account: &str,
+    ) -> Result<RepoHost> {
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM repo_hosts WHERE kind = ?1 AND base_url = ?2",
+                params![kind, base_url],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = existing.unwrap_or_else(new_id);
+        self.conn.execute(
+            "INSERT INTO repo_hosts (id, kind, name, base_url, token, account, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               token = CASE WHEN excluded.token = '' THEN repo_hosts.token ELSE excluded.token END,
+               account = excluded.account",
+            params![id, kind, name, base_url, token, account, now()],
+        )?;
+        self.list_repo_hosts()?
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| EngineError::msg("conexão de repositório não encontrada"))
+    }
+
+    pub fn delete_repo_host(&self, id: &str) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM repo_hosts WHERE id = ?1", params![id])?;
+        if changed == 0 {
+            return Err(EngineError::msg("conexão de repositório não encontrada"));
         }
         Ok(())
     }

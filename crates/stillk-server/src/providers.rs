@@ -8,12 +8,54 @@ pub fn catalog() -> Value {
     json!([
         { "kind": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "protocol": "openai", "model": "gpt-4.1-mini" },
         { "kind": "anthropic", "name": "Anthropic", "base_url": "https://api.anthropic.com", "protocol": "anthropic", "model": "claude-sonnet-4-5" },
+        { "kind": "grok", "name": "Grok", "base_url": "https://api.x.ai/v1", "protocol": "openai", "model": "grok-4" },
+        { "kind": "opencode", "name": "OpenCode", "base_url": "https://opencode.ai/inference/openai/v1", "protocol": "openai", "model": "glm-5.3" },
         { "kind": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "protocol": "openai", "model": "openai/gpt-4.1-mini" },
         { "kind": "groq", "name": "Groq", "base_url": "https://api.groq.com/openai/v1", "protocol": "openai", "model": "llama-3.3-70b-versatile" },
         { "kind": "ollama", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "protocol": "openai", "model": "llama3.2" },
-        { "kind": "opencode", "name": "OpenCode", "base_url": "https://opencode.ai/inference/openai/v1", "protocol": "openai", "model": "glm-5.3" },
         { "kind": "custom", "name": "Personalizado", "base_url": "", "protocol": "openai", "model": "" }
     ])
+}
+
+pub async fn check(provider: &ProviderAuth) -> Result<String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| EngineError::msg("não foi possível verificar o provider"))?;
+    let base = provider.base_url.trim().trim_end_matches('/');
+    let url = if provider.protocol == "anthropic" {
+        if base.ends_with("/v1") {
+            format!("{base}/models")
+        } else {
+            format!("{base}/v1/models")
+        }
+    } else if base.ends_with("/models") {
+        base.to_string()
+    } else {
+        format!("{base}/models")
+    };
+    let mut request = client.get(&url);
+    if provider.protocol == "anthropic" {
+        request = request.header("anthropic-version", "2023-06-01");
+        if !provider.api_key.is_empty() {
+            request = request.header("x-api-key", &provider.api_key);
+        }
+    } else if !provider.api_key.is_empty() {
+        request = request.bearer_auth(&provider.api_key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| EngineError::msg(format!("{} não respondeu", provider.name)))?;
+    if response.status().is_success() {
+        Ok("conectado".into())
+    } else {
+        Err(EngineError::msg(format!(
+            "{} recusou a verificação ({})",
+            provider.name,
+            response.status().as_u16()
+        )))
+    }
 }
 
 pub async fn complete(provider: &ProviderAuth, prompt: &str) -> Result<String> {

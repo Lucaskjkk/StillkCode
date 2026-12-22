@@ -32,11 +32,11 @@ import {
   YAxis,
 } from "recharts";
 import { api, type FileNode, type Table } from "./api";
+import { ProviderLogo, RepoLogo } from "./logos";
 
 type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers";
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "git" | "metrics" | "model" | "channels";
-type OpenKind = "file" | "folder" | "repo";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 type ProviderItem = {
@@ -48,7 +48,10 @@ type ProviderItem = {
   protocol: string;
   has_key: boolean;
   active: boolean;
+  enabled: boolean;
 };
+type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
+type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
 const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
   project: {
@@ -87,8 +90,7 @@ export default function App() {
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("atualiza experimento");
   const [panelTab, setPanelTab] = useState<PanelTab>("git");
-  const [openKind, setOpenKind] = useState<OpenKind | null>(null);
-  const [openValue, setOpenValue] = useState("");
+  const [repoPopup, setRepoPopup] = useState(false);
   const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -176,7 +178,7 @@ export default function App() {
   const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
   const modelChoices = [
     "Stillk Copilot",
-    ...providers.map((item) => item.name),
+    ...providers.filter((item) => item.enabled).map((item) => item.name),
     ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
   ];
 
@@ -190,28 +192,39 @@ export default function App() {
     sessionStorage.setItem("stillk.project", "1");
     setPanel(true);
     setError("");
-    setOpenKind(null);
-    setOpenValue("");
+    setRepoPopup(false);
   }
 
-  async function confirmOpen() {
-    const value = openValue.trim();
-    if (!openKind || !value) return;
+  async function openFolderPath(path: string) {
+    const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
+    await markOpened(opened.path);
+    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
+  }
+
+  async function openFilePath(path: string) {
+    const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path }) });
+    setOpenedFile(opened.file);
+    await markOpened(opened.path);
+    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "workspace");
+  }
+
+  async function pickLocal(kind: "file" | "folder") {
     try {
-      if (openKind === "folder") {
-        const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: value }) });
-        await markOpened(opened.path);
-        setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
-        return;
-      }
-      if (openKind === "file") {
-        const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path: value }) });
-        setOpenedFile(opened.file);
-        await markOpened(opened.path);
-        setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "workspace");
-        return;
-      }
-      const opened = await api<{ path: string }>("/api/repos/connect", { method: "POST", body: JSON.stringify({ url: value }) });
+      const picked = await api<{ path?: string; cancelled?: boolean }>(kind === "file" ? "/api/dialog/file" : "/api/dialog/folder", { method: "POST" });
+      if (picked.cancelled || !picked.path) return;
+      if (kind === "folder") await openFolderPath(picked.path);
+      else await openFilePath(picked.path);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function connectRepo(url: string, hostId?: string) {
+    try {
+      const opened = await api<{ path: string }>("/api/repos/connect", {
+        method: "POST",
+        body: JSON.stringify({ url, host_id: hostId }),
+      });
       await markOpened(opened.path);
       setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
     } catch (err) {
@@ -222,8 +235,7 @@ export default function App() {
   function chooseMode(next: Mode) {
     setMode(next);
     setView("chat");
-    setOpenKind(null);
-    setOpenValue("");
+    setRepoPopup(false);
   }
 
   async function ensureChat() {
@@ -410,13 +422,7 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                      <OpenActions
-                        kind={openKind}
-                        value={openValue}
-                        onKind={setOpenKind}
-                        onValue={setOpenValue}
-                        onConfirm={confirmOpen}
-                      />
+                      <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
@@ -425,13 +431,7 @@ export default function App() {
                     </div>
                   ) : (
                     <>
-                      <OpenActions
-                        kind={openKind}
-                        value={openValue}
-                        onKind={setOpenKind}
-                        onValue={setOpenValue}
-                        onConfirm={confirmOpen}
-                      />
+                      <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
                       <div className="work">{modeInfo.label} · {model}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
@@ -668,6 +668,13 @@ export default function App() {
         </aside>
       ) : null}
 
+      {repoPopup ? (
+        <RepoPopup
+          onClose={() => setRepoPopup(false)}
+          onError={setError}
+          onConnect={connectRepo}
+        />
+      ) : null}
     </div>
   );
 }
@@ -684,12 +691,14 @@ function ProviderView({
   onChanged: () => Promise<void>;
 }) {
   const [catalog, setCatalog] = useState<{ kind: string; name: string; base_url: string; protocol: string; model: string }[]>([]);
-  const [kind, setKind] = useState("opencode");
-  const [name, setName] = useState("OpenCode");
-  const [baseUrl, setBaseUrl] = useState("https://opencode.ai/inference/openai/v1");
+  const [kind, setKind] = useState("openai");
+  const [name, setName] = useState("OpenAI");
+  const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
   const [apiKey, setApiKey] = useState("");
-  const [modelName, setModelName] = useState("glm-5.3");
+  const [modelName, setModelName] = useState("gpt-4.1-mini");
   const [protocol, setProtocol] = useState("openai");
+  const [checked, setChecked] = useState("ainda não verificado");
+  const [status, setStatus] = useState("");
 
   useEffect(() => {
     api<typeof catalog>("/api/providers/catalog")
@@ -699,7 +708,16 @@ function ProviderView({
 
   function applyKind(next: string) {
     const item = catalog.find((entry) => entry.kind === next);
+    const saved = providers.find((entry) => entry.kind === next);
     setKind(next);
+    setStatus("");
+    if (saved) {
+      setName(saved.name);
+      setBaseUrl(saved.base_url);
+      setModelName(saved.model);
+      setProtocol(saved.protocol);
+      return;
+    }
     if (!item) return;
     setName(item.name);
     setBaseUrl(item.base_url);
@@ -745,88 +763,221 @@ function ProviderView({
     }
   }
 
+  const selected = providers.find((item) => item.kind === kind);
+  const rows = catalog.length ? catalog : [{ kind: "openai", name: "OpenAI", base_url: "", protocol: "openai", model: "" }];
+
+  async function toggle(provider: ProviderItem | undefined, enabled: boolean) {
+    if (!provider) return;
+    try {
+      await api(`/api/providers/${provider.id}/enabled`, { method: "POST", body: JSON.stringify({ enabled }) });
+      await onChanged();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function checkSelected() {
+    if (!selected) {
+      setStatus("Conecte o provider para verificar.");
+      return;
+    }
+    try {
+      const result = await api<{ status: string }>(`/api/providers/${selected.id}/check`, { method: "POST" });
+      setStatus(result.status);
+      setChecked("agora");
+    } catch (err) {
+      setStatus((err as Error).message);
+      setChecked("agora");
+    }
+  }
+
   return (
-    <section className="page">
-      <h2>Providers de API</h2>
-      <p className="muted">Conecte OpenAI, Anthropic, OpenRouter, Groq, Ollama, OpenCode ou qualquer endpoint compatível.</p>
-      <div className="provider-grid">
-        {(catalog.length ? catalog : [{ kind: "opencode", name: "OpenCode", base_url: "", protocol: "openai", model: "" }]).map((item) => (
-          <button key={item.kind} className={`mode-card ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
-            <strong>{item.name}</strong>
-            <span>{item.kind === "custom" ? "URL e protocolo livres" : item.base_url}</span>
-          </button>
-        ))}
+    <section className="providers-shell">
+      <div className="providers-head">
+        <div className="providers-title">
+          <h2>Providers</h2>
+          <button className="icon-btn" title="Adicionar provider" onClick={() => applyKind("custom")}><Plus size={15} /></button>
+        </div>
+        <button className="ghost" onClick={checkSelected}>{checked}</button>
       </div>
-      <div className="card provider-form">
-        <label>Nome<input value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <label>URL base<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
-        <label>Modelo<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
-        <label>Protocolo
-          <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
-            <option value="openai">OpenAI compatível</option>
-            <option value="anthropic">Anthropic</option>
-          </select>
-        </label>
-        <label>Chave de API<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="fica só no servidor" /></label>
-        <button className="solid" onClick={save}>Conectar provider</button>
-      </div>
-      <div className="card">
-        {providers.length === 0 ? <div className="change-item">nenhum provider conectado</div> : null}
-        {providers.map((provider) => (
-          <div key={provider.id} className="provider-row">
-            <div>
-              <strong>{provider.name}</strong>
-              <div className="muted">{provider.kind} · {provider.model} · {provider.has_key ? "chave salva" : "sem chave"}</div>
-            </div>
-            <div className="row">
-              <button className={`chip ${provider.active ? "on" : ""}`} onClick={() => activate(provider.id, provider.name)}>
-                {provider.active ? "Ativo" : "Usar"}
+      <div className="providers-layout">
+        <div className="providers-list">
+          {rows.map((item) => {
+            const saved = providers.find((entry) => entry.kind === item.kind);
+            const connected = Boolean(saved?.has_key || (saved && item.kind === "ollama"));
+            return (
+              <button key={item.kind} className={`provider-item ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
+                <ProviderLogo kind={item.kind} />
+                <span className="provider-copy">
+                  <strong>{saved?.name || item.name}</strong>
+                  <small className={connected ? "ok" : "bad"}>
+                    {saved ? (saved.enabled ? (connected ? "Conectado" : "Sem chave") : "Desligado") : "Não conectado"}
+                    {saved ? ` · ${saved.model}` : ""}
+                  </small>
+                </span>
+                <span
+                  className={`switch ${saved?.enabled ? "on" : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggle(saved, !saved?.enabled);
+                  }}
+                />
               </button>
-              <button className="ghost" onClick={() => remove(provider.id)}>Remover</button>
-            </div>
+            );
+          })}
+          <button className="provider-add" onClick={() => applyKind("custom")}>+ Adicionar provider</button>
+        </div>
+        <div className="provider-detail">
+          <div className="provider-detail-title">
+            <ProviderLogo kind={kind} />
+            <h3>{name}</h3>
           </div>
-        ))}
+          <div className="detail-block">
+            <strong>Status</strong>
+            <p className={selected ? "ok" : "bad"}>{status || (selected ? "Conectado. A chave fica no servidor." : "Não conectado. Informe a chave e conecte.")}</p>
+          </div>
+          <label>Nome de exibição<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+          <label>URL base<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
+          <label>Modelo<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
+          <label>Protocolo
+            <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
+              <option value="openai">OpenAI compatível</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </label>
+          <div className="detail-block">
+            <strong>Conta</strong>
+            <p>A chave de API fica só no servidor e não volta para a tela.</p>
+            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={selected?.has_key ? "chave salva" : "cole a chave de API"} />
+          </div>
+          <div className="row">
+            <button className="solid" onClick={save}>Conectar</button>
+            {selected ? <button className="ghost" onClick={() => activate(selected.id, selected.name)}>{selected.active ? "Ativo" : "Usar no chat"}</button> : null}
+            {selected ? <button className="ghost" onClick={() => remove(selected.id)}>Remover</button> : null}
+          </div>
+        </div>
       </div>
     </section>
   );
 }
 
-function OpenActions({
-  kind,
-  value,
-  onKind,
-  onValue,
-  onConfirm,
-}: {
-  kind: OpenKind | null;
-  value: string;
-  onKind: (kind: OpenKind) => void;
-  onValue: (value: string) => void;
-  onConfirm: () => void;
-}) {
-  const placeholder = kind === "file"
-    ? "Caminho do arquivo"
-    : kind === "folder"
-      ? "Caminho da pasta"
-      : "URL do repositório";
+function OpenActions({ onFile, onFolder, onRepo }: { onFile: () => void; onFolder: () => void; onRepo: () => void }) {
   return (
     <div className="open-actions">
       <div className="open-row">
-        <button className={`chip ${kind === "file" ? "on" : ""}`} onClick={() => onKind("file")}>Abrir arquivo</button>
-        <button className={`chip ${kind === "folder" ? "on" : ""}`} onClick={() => onKind("folder")}>Abrir pasta</button>
-        <button className={`chip ${kind === "repo" ? "on" : ""}`} onClick={() => onKind("repo")}>Conectar repo</button>
+        <button className="chip" onClick={onFile}>Abrir arquivo</button>
+        <button className="chip" onClick={onFolder}>Abrir pasta</button>
+        <button className="chip" onClick={onRepo}>Conectar repo</button>
       </div>
-      {kind ? (
-        <div className="open-form">
-          <input
-            value={value}
-            onChange={(event) => onValue(event.target.value)}
-            placeholder={placeholder}
-            onKeyDown={(event) => { if (event.key === "Enter") onConfirm(); }}
-          />
-          <button className="solid" onClick={onConfirm}>Continuar</button>
+    </div>
+  );
+}
+
+function RepoPopup({
+  onClose,
+  onError,
+  onConnect,
+}: {
+  onClose: () => void;
+  onError: (value: string) => void;
+  onConnect: (url: string, hostId?: string) => Promise<void>;
+}) {
+  const hosts = [
+    { kind: "github", name: "GitHub", hint: "Token com acesso aos repositórios" },
+    { kind: "gitlab", name: "GitLab", hint: "Personal access token" },
+    { kind: "bitbucket", name: "Bitbucket", hint: "Token ou usuário:senha de app" },
+    { kind: "azure", name: "Azure DevOps", hint: "PAT e organização" },
+    { kind: "url", name: "URL Git", hint: "Clone direto por URL" },
+  ];
+  const [kind, setKind] = useState("github");
+  const [token, setToken] = useState("");
+  const [org, setOrg] = useState("");
+  const [url, setUrl] = useState("");
+  const [saved, setSaved] = useState<RepoHost[]>([]);
+  const [repos, setRepos] = useState<RemoteRepo[]>([]);
+  const [hostId, setHostId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<RepoHost[]>("/api/repos/hosts").then(setSaved).catch((err: Error) => onError(err.message));
+  }, [onError]);
+
+  async function connectHost() {
+    setBusy(true);
+    try {
+      const base = kind === "azure" ? `https://dev.azure.com/${org.trim()}` : undefined;
+      const host = await api<RepoHost>("/api/repos/hosts", {
+        method: "POST",
+        body: JSON.stringify({ kind, token, base_url: base, name: hosts.find((item) => item.kind === kind)?.name }),
+      });
+      setToken("");
+      setHostId(host.id);
+      setSaved(await api<RepoHost[]>("/api/repos/hosts"));
+      setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${host.id}/repos`));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadHost(id: string) {
+    setBusy(true);
+    try {
+      setHostId(id);
+      setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${id}/repos`));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal repo-modal" onClick={(event) => event.stopPropagation()}>
+        <h2>Conectar repositório</h2>
+        <div className="repo-hosts">
+          {hosts.map((host) => (
+            <button key={host.kind} className={`repo-host ${kind === host.kind ? "on" : ""}`} onClick={() => { setKind(host.kind); setRepos([]); }}>
+              <RepoLogo kind={host.kind} />
+              <span>
+                <strong>{host.name}</strong>
+                <small>{host.hint}</small>
+              </span>
+            </button>
+          ))}
         </div>
-      ) : null}
+        {kind === "url" ? (
+          <div className="open-form">
+            <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://github.com/org/repo.git" />
+            <button className="solid" onClick={() => onConnect(url)}>Conectar</button>
+          </div>
+        ) : (
+          <>
+            {kind === "azure" ? <input value={org} onChange={(event) => setOrg(event.target.value)} placeholder="Organização" /> : null}
+            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Token de acesso" />
+            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? "Conectando..." : "Conectar e listar repos"}</button>
+          </>
+        )}
+        {saved.length ? (
+          <div className="repo-saved">
+            {saved.map((host) => (
+              <button key={host.id} className={`chip ${hostId === host.id ? "on" : ""}`} onClick={() => loadHost(host.id)}>
+                {host.name} · {host.account}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="repo-list">
+          {repos.map((repo) => (
+            <button key={repo.full_name} className="panel-row" onClick={() => onConnect(repo.clone_url, hostId)}>
+              <span className="label">{repo.full_name}</span>
+              <span className="muted">{repo.private ? "privado" : "público"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
