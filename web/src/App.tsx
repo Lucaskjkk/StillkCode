@@ -36,6 +36,7 @@ import { api, type FileNode, type Table } from "./api";
 type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines";
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "git" | "metrics" | "model" | "channels";
+type OpenKind = "file" | "folder" | "repo";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 
@@ -65,7 +66,6 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("project");
   const [projectOpen, setProjectOpen] = useState(() => sessionStorage.getItem("stillk.project") === "1");
   const [workspace, setWorkspace] = useState("");
-  const [projects, setProjects] = useState<{ id: string; name: string; path: string; language: string }[]>([]);
   const [branch, setBranch] = useState("sem-git");
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -77,9 +77,9 @@ export default function App() {
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("atualiza experimento");
   const [panelTab, setPanelTab] = useState<PanelTab>("git");
-  const [picker, setPicker] = useState(false);
-  const [projectPath, setProjectPath] = useState("");
-  const [newName, setNewName] = useState("");
+  const [openKind, setOpenKind] = useState<OpenKind | null>(null);
+  const [openValue, setOpenValue] = useState("");
+  const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -132,9 +132,6 @@ export default function App() {
 
   useEffect(() => {
     refreshChats();
-    api<{ id: string; name: string; path: string; language: string }[]>("/api/projects")
-      .then(setProjects)
-      .catch((err: Error) => setError(err.message));
     if (sessionStorage.getItem("stillk.project") === "1") {
       api<{ path: string }>("/api/workspace")
         .then((data) => setWorkspace(data.path))
@@ -162,33 +159,40 @@ export default function App() {
     ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
   ];
 
-  async function openProject(path: string) {
-    try {
-      const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
-      setWorkspace(opened.path);
-      const git = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
-      setBranch(git.branch);
-      setGitFiles(git.files || []);
-      setRemote(git.remote ?? null);
-      setProjectOpen(true);
-      sessionStorage.setItem("stillk.project", "1");
-      setPicker(false);
-      setPanel(true);
-      setError("");
-      setProjects(await api("/api/projects"));
-    } catch (err) {
-      setError((err as Error).message);
-    }
+  async function markOpened(path: string) {
+    setWorkspace(path);
+    const git = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
+    setBranch(git.branch);
+    setGitFiles(git.files || []);
+    setRemote(git.remote ?? null);
+    setProjectOpen(true);
+    sessionStorage.setItem("stillk.project", "1");
+    setPanel(true);
+    setError("");
+    setOpenKind(null);
+    setOpenValue("");
   }
 
-  async function createProject() {
+  async function confirmOpen() {
+    const value = openValue.trim();
+    if (!openKind || !value) return;
     try {
-      const created = await api<{ path: string }>("/api/projects", {
-        method: "POST",
-        body: JSON.stringify({ name: newName, language: "python", template: "classification" }),
-      });
-      await openProject(created.path);
-      setNewName("");
+      if (openKind === "folder") {
+        const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: value }) });
+        await markOpened(opened.path);
+        setView("chat");
+        return;
+      }
+      if (openKind === "file") {
+        const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path: value }) });
+        setOpenedFile(opened.file);
+        await markOpened(opened.path);
+        setView("workspace");
+        return;
+      }
+      const opened = await api<{ path: string }>("/api/repos/connect", { method: "POST", body: JSON.stringify({ url: value }) });
+      await markOpened(opened.path);
+      setView("chat");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -197,7 +201,8 @@ export default function App() {
   function chooseMode(next: Mode) {
     setMode(next);
     setView("chat");
-    if (next === "project" && !projectOpen) setPicker(true);
+    setOpenKind(null);
+    setOpenValue("");
   }
 
   async function ensureChat() {
@@ -215,8 +220,8 @@ export default function App() {
     const question = text.trim();
     if (!question || busy) return;
     if (!projectOpen) {
-      setPicker(true);
-      setError("Abra um projeto antes de conversar.");
+      setView("chat");
+      setError("Abra um arquivo, uma pasta ou conecte um repositório.");
       return;
     }
     setBusy(true);
@@ -289,7 +294,7 @@ export default function App() {
           <button className="icon-btn" title="Novo chat" onClick={startChat}>
             <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}>
+          <button className="icon-btn" title="Abrir" onClick={() => chooseMode("project")}>
             <FolderGit2 size={15} />
           </button>
           <button className="icon-btn" title="Limpar busca" onClick={() => setQuery("")}>
@@ -383,6 +388,15 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      {mode === "project" ? (
+                        <OpenActions
+                          kind={openKind}
+                          value={openValue}
+                          onKind={setOpenKind}
+                          onValue={setOpenValue}
+                          onConfirm={confirmOpen}
+                        />
+                      ) : null}
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
@@ -391,6 +405,15 @@ export default function App() {
                     </div>
                   ) : (
                     <>
+                      {mode === "project" ? (
+                        <OpenActions
+                          kind={openKind}
+                          value={openValue}
+                          onKind={setOpenKind}
+                          onValue={setOpenValue}
+                          onConfirm={confirmOpen}
+                        />
+                      ) : null}
                       <div className="work">{modeInfo.label} · {model}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
@@ -414,7 +437,7 @@ export default function App() {
                   />
                   <div className="composer-bar">
                     <div className="composer-left">
-                      <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}><Paperclip size={15} /></button>
+                      <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
                     </div>
                     <div className="composer-right">
                       <select className="model-select" value={model} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
@@ -428,7 +451,7 @@ export default function App() {
               </div>
             </div>
           ) : null}
-          {view === "workspace" ? <WorkspaceView onError={setError} onGit={refreshGit} /> : null}
+          {view === "workspace" ? <WorkspaceView key={`${workspace}:${openedFile}`} initialFile={openedFile} onError={setError} onGit={refreshGit} /> : null}
           {view === "datasets" ? <DatasetView onError={setError} /> : null}
           {view === "experiments" ? <ExperimentView onError={setError} /> : null}
           {view === "registry" ? <RegistryView onError={setError} /> : null}
@@ -443,7 +466,7 @@ export default function App() {
             <div className="panel-card panel-empty">
               <strong>Painel do projeto</strong>
               <p>Abra um repositório para ver Git, métricas, modelo e canais.</p>
-              <button className="solid" onClick={() => setPicker(true)}>Abrir projeto</button>
+              <button className="solid" onClick={() => chooseMode("project")}>Abrir arquivo, pasta ou repo</button>
             </div>
           ) : (
           <>
@@ -616,32 +639,53 @@ export default function App() {
         </aside>
       ) : null}
 
-      {picker ? (
-        <div className="modal-back" onClick={() => setPicker(false)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <h2>Abrir projeto</h2>
-            <div className="project-list">
-              {projects.filter((project, index, list) => list.findIndex((item) => item.name === project.name && item.language === project.language) === index).map((project) => (
-                <button key={project.id} className="panel-row" onClick={() => openProject(project.path)}>
-                  <span className="label">{project.name}</span>
-                  <span className="muted">{project.language}</span>
-                </button>
-              ))}
-            </div>
-            <input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} placeholder="Caminho da pasta ou repositório" />
-            <button className="solid" onClick={() => openProject(projectPath)}>Abrir caminho</button>
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nome de um projeto novo" />
-            <button className="ghost" onClick={() => createProject()}>Criar projeto</button>
-          </div>
+    </div>
+  );
+}
+
+function OpenActions({
+  kind,
+  value,
+  onKind,
+  onValue,
+  onConfirm,
+}: {
+  kind: OpenKind | null;
+  value: string;
+  onKind: (kind: OpenKind) => void;
+  onValue: (value: string) => void;
+  onConfirm: () => void;
+}) {
+  const placeholder = kind === "file"
+    ? "Caminho do arquivo"
+    : kind === "folder"
+      ? "Caminho da pasta"
+      : "URL do repositório";
+  return (
+    <div className="open-actions">
+      <div className="open-row">
+        <button className={`chip ${kind === "file" ? "on" : ""}`} onClick={() => onKind("file")}>Abrir arquivo</button>
+        <button className={`chip ${kind === "folder" ? "on" : ""}`} onClick={() => onKind("folder")}>Abrir pasta</button>
+        <button className={`chip ${kind === "repo" ? "on" : ""}`} onClick={() => onKind("repo")}>Conectar repo</button>
+      </div>
+      {kind ? (
+        <div className="open-form">
+          <input
+            value={value}
+            onChange={(event) => onValue(event.target.value)}
+            placeholder={placeholder}
+            onKeyDown={(event) => { if (event.key === "Enter") onConfirm(); }}
+          />
+          <button className="solid" onClick={onConfirm}>Continuar</button>
         </div>
       ) : null}
     </div>
   );
 }
 
-function WorkspaceView({ onError, onGit }: { onError: (value: string) => void; onGit: () => void }) {
+function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; onError: (value: string) => void; onGit: () => void }) {
   const [tree, setTree] = useState<FileNode | null>(null);
-  const [openPath, setOpenPath] = useState("train.py");
+  const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
   const [language, setLanguage] = useState("python");
   const [venv, setVenv] = useState<{ exists: boolean; python: string } | null>(null);
@@ -690,8 +734,8 @@ function WorkspaceView({ onError, onGit }: { onError: (value: string) => void; o
 
   useEffect(() => {
     refresh();
-    openFile("train.py", true);
-  }, []);
+    openFile(initialFile, true);
+  }, [initialFile]);
 
   return (
     <section className="workspace">

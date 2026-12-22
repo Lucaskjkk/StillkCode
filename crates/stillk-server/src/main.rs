@@ -133,6 +133,8 @@ async fn main() -> anyhow::Result<()> {
     let mut app = Router::new()
         .route("/api/health", get(health))
         .route("/api/workspace", get(get_workspace).post(open_workspace))
+        .route("/api/open/file", post(open_file))
+        .route("/api/repos/connect", post(connect_repo))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/files", get(list_files))
         .route("/api/files/read", get(read_file))
@@ -305,9 +307,9 @@ async fn open_workspace(
     State(state): State<AppState>,
     Json(body): Json<OpenWorkspace>,
 ) -> ApiResult<Value> {
-    let path = PathBuf::from(&body.path);
-    if !path.exists() {
-        return Err(EngineError::msg("workspace não encontrado").into());
+    let path = PathBuf::from(body.path.trim());
+    if !path.is_dir() {
+        return Err(EngineError::msg("pasta não encontrada").into());
     }
     let mut guard = state.inner.lock();
     let path = path.canonicalize().unwrap_or(path);
@@ -315,6 +317,107 @@ async fn open_workspace(
     guard.workspace = path;
     git::init_if_needed(&guard.workspace)?;
     Ok(Json(json!({ "path": guard.workspace.display().to_string() })))
+}
+
+#[derive(Deserialize)]
+struct OpenFileBody {
+    path: String,
+}
+
+async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>) -> ApiResult<Value> {
+    let path = PathBuf::from(body.path.trim());
+    if !path.is_file() {
+        return Err(EngineError::msg("arquivo não encontrado").into());
+    }
+    let path = path.canonicalize().unwrap_or(path);
+    let parent = path
+        .parent()
+        .ok_or_else(|| EngineError::msg("arquivo sem pasta"))?
+        .to_path_buf();
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut guard = state.inner.lock();
+    projects::open_existing(&guard.store, &parent)?;
+    guard.workspace = parent;
+    git::init_if_needed(&guard.workspace)?;
+    let content = files::read_text(&guard.workspace, &name)?;
+    Ok(Json(json!({
+        "path": guard.workspace.display().to_string(),
+        "file": name,
+        "content": content,
+        "language": files::language_for(&name),
+    })))
+}
+
+#[derive(Deserialize)]
+struct ConnectRepoBody {
+    url: String,
+}
+
+async fn connect_repo(
+    State(state): State<AppState>,
+    Json(body): Json<ConnectRepoBody>,
+) -> ApiResult<Value> {
+    let url = body.url.trim().to_string();
+    if url.is_empty() {
+        return Err(EngineError::msg("informe a URL do repositório").into());
+    }
+    let data_dir = {
+        let guard = state.inner.lock();
+        guard.data_dir.clone()
+    };
+    let cloned = tokio::task::spawn_blocking(move || clone_repo(&data_dir, &url))
+        .await
+        .map_err(|err| EngineError::msg(err.to_string()))??;
+    let mut guard = state.inner.lock();
+    projects::open_existing(&guard.store, &cloned)?;
+    guard.workspace = cloned.clone();
+    Ok(Json(json!({ "path": cloned.display().to_string() })))
+}
+
+fn clone_repo(data_dir: &Path, url: &str) -> stillk_engine::Result<PathBuf> {
+    let name = repo_name(url);
+    let dest = data_dir.join("repos").join(&name);
+    if dest.exists() {
+        return Ok(dest.canonicalize().unwrap_or(dest));
+    }
+    std::fs::create_dir_all(data_dir.join("repos"))?;
+    let output = std::process::Command::new("git")
+        .args(["clone", "--", url, dest.to_string_lossy().as_ref()])
+        .output()
+        .map_err(|err| EngineError::msg(format!("git indisponível: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let safe = stderr.replace(url, "[repo]");
+        return Err(EngineError::msg(if safe.trim().is_empty() {
+            "não foi possível conectar o repositório".into()
+        } else {
+            safe.trim().to_string()
+        }));
+    }
+    Ok(dest.canonicalize().unwrap_or(dest))
+}
+
+fn repo_name(url: &str) -> String {
+    let trimmed = url.trim_end_matches('/').trim_end_matches(".git");
+    let raw = trimmed.rsplit(['/', '\\', ':']).next().unwrap_or("repo");
+    let slug: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if slug.is_empty() {
+        "repo".into()
+    } else {
+        slug
+    }
 }
 
 async fn list_projects(State(state): State<AppState>) -> ApiResult<Value> {
