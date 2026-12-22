@@ -180,19 +180,19 @@ export default function App() {
       if (openKind === "folder") {
         const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: value }) });
         await markOpened(opened.path);
-        setView("chat");
+        setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
         return;
       }
       if (openKind === "file") {
         const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path: value }) });
         setOpenedFile(opened.file);
         await markOpened(opened.path);
-        setView("workspace");
+        setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "workspace");
         return;
       }
       const opened = await api<{ path: string }>("/api/repos/connect", { method: "POST", body: JSON.stringify({ url: value }) });
       await markOpened(opened.path);
-      setView("chat");
+      setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -294,7 +294,7 @@ export default function App() {
           <button className="icon-btn" title="Novo chat" onClick={startChat}>
             <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title="Abrir" onClick={() => chooseMode("project")}>
+          <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}>
             <FolderGit2 size={15} />
           </button>
           <button className="icon-btn" title="Limpar busca" onClick={() => setQuery("")}>
@@ -388,15 +388,13 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                      {mode === "project" ? (
-                        <OpenActions
-                          kind={openKind}
-                          value={openValue}
-                          onKind={setOpenKind}
-                          onValue={setOpenValue}
-                          onConfirm={confirmOpen}
-                        />
-                      ) : null}
+                      <OpenActions
+                        kind={openKind}
+                        value={openValue}
+                        onKind={setOpenKind}
+                        onValue={setOpenValue}
+                        onConfirm={confirmOpen}
+                      />
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
@@ -405,15 +403,13 @@ export default function App() {
                     </div>
                   ) : (
                     <>
-                      {mode === "project" ? (
-                        <OpenActions
-                          kind={openKind}
-                          value={openValue}
-                          onKind={setOpenKind}
-                          onValue={setOpenValue}
-                          onConfirm={confirmOpen}
-                        />
-                      ) : null}
+                      <OpenActions
+                        kind={openKind}
+                        value={openValue}
+                        onKind={setOpenKind}
+                        onValue={setOpenValue}
+                        onConfirm={confirmOpen}
+                      />
                       <div className="work">{modeInfo.label} · {model}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
@@ -465,8 +461,8 @@ export default function App() {
           {!projectOpen ? (
             <div className="panel-card panel-empty">
               <strong>Painel do projeto</strong>
-              <p>Abra um repositório para ver Git, métricas, modelo e canais.</p>
-              <button className="solid" onClick={() => chooseMode("project")}>Abrir arquivo, pasta ou repo</button>
+              <p>Abra um arquivo, uma pasta ou conecte um repositório para ver Git, métricas, modelo e canais.</p>
+              <button className="solid" onClick={() => chooseMode(mode)}>Abrir arquivo, pasta ou repo</button>
             </div>
           ) : (
           <>
