@@ -32,12 +32,26 @@ import {
   YAxis,
 } from "recharts";
 import { api, type FileNode, type Table } from "./api";
+import { ProviderLogo, RepoLogo } from "./logos";
 
-type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines";
+type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers";
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "git" | "metrics" | "model" | "channels";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
+type ProviderItem = {
+  id: string;
+  kind: string;
+  name: string;
+  base_url: string;
+  model: string;
+  protocol: string;
+  has_key: boolean;
+  active: boolean;
+  enabled: boolean;
+};
+type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
+type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
 const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
   project: {
@@ -65,7 +79,6 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("project");
   const [projectOpen, setProjectOpen] = useState(() => sessionStorage.getItem("stillk.project") === "1");
   const [workspace, setWorkspace] = useState("");
-  const [projects, setProjects] = useState<{ id: string; name: string; path: string; language: string }[]>([]);
   const [branch, setBranch] = useState("sem-git");
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -77,9 +90,8 @@ export default function App() {
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("atualiza experimento");
   const [panelTab, setPanelTab] = useState<PanelTab>("git");
-  const [picker, setPicker] = useState(false);
-  const [projectPath, setProjectPath] = useState("");
-  const [newName, setNewName] = useState("");
+  const [repoPopup, setRepoPopup] = useState(false);
+  const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -92,6 +104,7 @@ export default function App() {
   const [channelName, setChannelName] = useState("Terminal local");
   const [channelDetail, setChannelDetail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<ProviderItem[]>([]);
 
   async function refreshGit() {
     if (!projectOpen) return;
@@ -101,6 +114,14 @@ export default function App() {
       setGitFiles(data.files || []);
       setRemote(data.remote ?? null);
       setGitLog(await api("/api/git/log"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function refreshProviders() {
+    try {
+      setProviders(await api<ProviderItem[]>("/api/providers"));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -132,9 +153,7 @@ export default function App() {
 
   useEffect(() => {
     refreshChats();
-    api<{ id: string; name: string; path: string; language: string }[]>("/api/projects")
-      .then(setProjects)
-      .catch((err: Error) => setError(err.message));
+    refreshProviders();
     if (sessionStorage.getItem("stillk.project") === "1") {
       api<{ path: string }>("/api/workspace")
         .then((data) => setWorkspace(data.path))
@@ -159,36 +178,55 @@ export default function App() {
   const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
   const modelChoices = [
     "Stillk Copilot",
+    ...providers.filter((item) => item.enabled).map((item) => item.name),
     ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
   ];
 
-  async function openProject(path: string) {
+  async function markOpened(path: string) {
+    setWorkspace(path);
+    const git = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
+    setBranch(git.branch);
+    setGitFiles(git.files || []);
+    setRemote(git.remote ?? null);
+    setProjectOpen(true);
+    sessionStorage.setItem("stillk.project", "1");
+    setPanel(true);
+    setError("");
+    setRepoPopup(false);
+  }
+
+  async function openFolderPath(path: string) {
+    const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
+    await markOpened(opened.path);
+    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
+  }
+
+  async function openFilePath(path: string) {
+    const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path }) });
+    setOpenedFile(opened.file);
+    await markOpened(opened.path);
+    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "workspace");
+  }
+
+  async function pickLocal(kind: "file" | "folder") {
     try {
-      const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
-      setWorkspace(opened.path);
-      const git = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
-      setBranch(git.branch);
-      setGitFiles(git.files || []);
-      setRemote(git.remote ?? null);
-      setProjectOpen(true);
-      sessionStorage.setItem("stillk.project", "1");
-      setPicker(false);
-      setPanel(true);
-      setError("");
-      setProjects(await api("/api/projects"));
+      const picked = await api<{ path?: string; cancelled?: boolean }>(kind === "file" ? "/api/dialog/file" : "/api/dialog/folder", { method: "POST" });
+      if (picked.cancelled || !picked.path) return;
+      if (kind === "folder") await openFolderPath(picked.path);
+      else await openFilePath(picked.path);
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
-  async function createProject() {
+  async function connectRepo(url: string, hostId?: string) {
     try {
-      const created = await api<{ path: string }>("/api/projects", {
+      const opened = await api<{ path: string }>("/api/repos/connect", {
         method: "POST",
-        body: JSON.stringify({ name: newName, language: "python", template: "classification" }),
+        body: JSON.stringify({ url, host_id: hostId }),
       });
-      await openProject(created.path);
-      setNewName("");
+      await markOpened(opened.path);
+      setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -197,7 +235,7 @@ export default function App() {
   function chooseMode(next: Mode) {
     setMode(next);
     setView("chat");
-    if (next === "project" && !projectOpen) setPicker(true);
+    setRepoPopup(false);
   }
 
   async function ensureChat() {
@@ -215,8 +253,8 @@ export default function App() {
     const question = text.trim();
     if (!question || busy) return;
     if (!projectOpen) {
-      setPicker(true);
-      setError("Abra um projeto antes de conversar.");
+      setView("chat");
+      setError("Abra um arquivo, uma pasta ou conecte um repositório.");
       return;
     }
     setBusy(true);
@@ -289,7 +327,7 @@ export default function App() {
           <button className="icon-btn" title="Novo chat" onClick={startChat}>
             <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}>
+          <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}>
             <FolderGit2 size={15} />
           </button>
           <button className="icon-btn" title="Limpar busca" onClick={() => setQuery("")}>
@@ -318,7 +356,7 @@ export default function App() {
           ))}
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Projeto" onClick={() => chooseMode("project")}>
+          <button className="icon-btn" title="Providers" onClick={() => setView("providers")}>
             <Settings size={15} />
           </button>
           <button className="icon-btn" title="Git" onClick={() => { setPanel(true); setPanelTab("git"); }}>
@@ -339,7 +377,7 @@ export default function App() {
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
             <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{view === "chat" ? modeInfo.label : view}</b>
+            <b>{view === "chat" ? modeInfo.label : view === "providers" ? "Providers" : view}</b>
           </div>
           <div className="top-actions">
             {projectOpen ? (
@@ -356,6 +394,7 @@ export default function App() {
                 ))}
               </div>
             ) : null}
+            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => setView("providers")}>Providers</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
@@ -383,6 +422,7 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
@@ -391,6 +431,7 @@ export default function App() {
                     </div>
                   ) : (
                     <>
+                      <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
                       <div className="work">{modeInfo.label} · {model}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
@@ -414,7 +455,7 @@ export default function App() {
                   />
                   <div className="composer-bar">
                     <div className="composer-left">
-                      <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}><Paperclip size={15} /></button>
+                      <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
                     </div>
                     <div className="composer-right">
                       <select className="model-select" value={model} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
@@ -428,11 +469,22 @@ export default function App() {
               </div>
             </div>
           ) : null}
-          {view === "workspace" ? <WorkspaceView onError={setError} onGit={refreshGit} /> : null}
+          {view === "workspace" ? <WorkspaceView key={`${workspace}:${openedFile}`} initialFile={openedFile} onError={setError} onGit={refreshGit} /> : null}
           {view === "datasets" ? <DatasetView onError={setError} /> : null}
           {view === "experiments" ? <ExperimentView onError={setError} /> : null}
           {view === "registry" ? <RegistryView onError={setError} /> : null}
           {view === "pipelines" ? <PipelineView onError={setError} /> : null}
+          {view === "providers" ? (
+            <ProviderView
+              providers={providers}
+              onError={setError}
+              onSaved={async (name) => {
+                await refreshProviders();
+                setModel(name);
+              }}
+              onChanged={refreshProviders}
+            />
+          ) : null}
         </div>
         {terminal ? <TerminalPane /> : null}
       </main>
@@ -442,8 +494,8 @@ export default function App() {
           {!projectOpen ? (
             <div className="panel-card panel-empty">
               <strong>Painel do projeto</strong>
-              <p>Abra um repositório para ver Git, métricas, modelo e canais.</p>
-              <button className="solid" onClick={() => setPicker(true)}>Abrir projeto</button>
+              <p>Abra um arquivo, uma pasta ou conecte um repositório para ver Git, métricas, modelo e canais.</p>
+              <button className="solid" onClick={() => chooseMode(mode)}>Abrir arquivo, pasta ou repo</button>
             </div>
           ) : (
           <>
@@ -616,32 +668,323 @@ export default function App() {
         </aside>
       ) : null}
 
-      {picker ? (
-        <div className="modal-back" onClick={() => setPicker(false)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <h2>Abrir projeto</h2>
-            <div className="project-list">
-              {projects.filter((project, index, list) => list.findIndex((item) => item.name === project.name && item.language === project.language) === index).map((project) => (
-                <button key={project.id} className="panel-row" onClick={() => openProject(project.path)}>
-                  <span className="label">{project.name}</span>
-                  <span className="muted">{project.language}</span>
-                </button>
-              ))}
-            </div>
-            <input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} placeholder="Caminho da pasta ou repositório" />
-            <button className="solid" onClick={() => openProject(projectPath)}>Abrir caminho</button>
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nome de um projeto novo" />
-            <button className="ghost" onClick={() => createProject()}>Criar projeto</button>
-          </div>
-        </div>
+      {repoPopup ? (
+        <RepoPopup
+          onClose={() => setRepoPopup(false)}
+          onError={setError}
+          onConnect={connectRepo}
+        />
       ) : null}
     </div>
   );
 }
 
-function WorkspaceView({ onError, onGit }: { onError: (value: string) => void; onGit: () => void }) {
+function ProviderView({
+  providers,
+  onError,
+  onSaved,
+  onChanged,
+}: {
+  providers: ProviderItem[];
+  onError: (value: string) => void;
+  onSaved: (name: string) => Promise<void>;
+  onChanged: () => Promise<void>;
+}) {
+  const [catalog, setCatalog] = useState<{ kind: string; name: string; base_url: string; protocol: string; model: string }[]>([]);
+  const [kind, setKind] = useState("openai");
+  const [name, setName] = useState("OpenAI");
+  const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
+  const [apiKey, setApiKey] = useState("");
+  const [modelName, setModelName] = useState("gpt-4.1-mini");
+  const [protocol, setProtocol] = useState("openai");
+  const [checked, setChecked] = useState("ainda não verificado");
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    api<typeof catalog>("/api/providers/catalog")
+      .then(setCatalog)
+      .catch((err: Error) => onError(err.message));
+  }, [onError]);
+
+  function applyKind(next: string) {
+    const item = catalog.find((entry) => entry.kind === next);
+    const saved = providers.find((entry) => entry.kind === next);
+    setKind(next);
+    setStatus("");
+    if (saved) {
+      setName(saved.name);
+      setBaseUrl(saved.base_url);
+      setModelName(saved.model);
+      setProtocol(saved.protocol);
+      return;
+    }
+    if (!item) return;
+    setName(item.name);
+    setBaseUrl(item.base_url);
+    setModelName(item.model);
+    setProtocol(item.protocol);
+  }
+
+  async function save() {
+    try {
+      const saved = await api<ProviderItem>("/api/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          kind,
+          name,
+          base_url: baseUrl,
+          api_key: apiKey,
+          model: modelName,
+          protocol,
+        }),
+      });
+      setApiKey("");
+      await onSaved(saved.name);
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function activate(id: string, providerName: string) {
+    try {
+      await api(`/api/providers/${id}/activate`, { method: "POST" });
+      await onSaved(providerName);
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function remove(id: string) {
+    try {
+      await api(`/api/providers/${id}/delete`, { method: "POST" });
+      await onChanged();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  const selected = providers.find((item) => item.kind === kind);
+  const rows = catalog.length ? catalog : [{ kind: "openai", name: "OpenAI", base_url: "", protocol: "openai", model: "" }];
+
+  async function toggle(provider: ProviderItem | undefined, enabled: boolean) {
+    if (!provider) return;
+    try {
+      await api(`/api/providers/${provider.id}/enabled`, { method: "POST", body: JSON.stringify({ enabled }) });
+      await onChanged();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function checkSelected() {
+    if (!selected) {
+      setStatus("Conecte o provider para verificar.");
+      return;
+    }
+    try {
+      const result = await api<{ status: string }>(`/api/providers/${selected.id}/check`, { method: "POST" });
+      setStatus(result.status);
+      setChecked("agora");
+    } catch (err) {
+      setStatus((err as Error).message);
+      setChecked("agora");
+    }
+  }
+
+  return (
+    <section className="providers-shell">
+      <div className="providers-head">
+        <div className="providers-title">
+          <h2>Providers</h2>
+          <button className="icon-btn" title="Adicionar provider" onClick={() => applyKind("custom")}><Plus size={15} /></button>
+        </div>
+        <button className="ghost" onClick={checkSelected}>{checked}</button>
+      </div>
+      <div className="providers-layout">
+        <div className="providers-list">
+          {rows.map((item) => {
+            const saved = providers.find((entry) => entry.kind === item.kind);
+            const connected = Boolean(saved?.has_key || (saved && item.kind === "ollama"));
+            return (
+              <button key={item.kind} className={`provider-item ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
+                <ProviderLogo kind={item.kind} />
+                <span className="provider-copy">
+                  <strong>{saved?.name || item.name}</strong>
+                  <small className={connected ? "ok" : "bad"}>
+                    {saved ? (saved.enabled ? (connected ? "Conectado" : "Sem chave") : "Desligado") : "Não conectado"}
+                    {saved ? ` · ${saved.model}` : ""}
+                  </small>
+                </span>
+                <span
+                  className={`switch ${saved?.enabled ? "on" : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggle(saved, !saved?.enabled);
+                  }}
+                />
+              </button>
+            );
+          })}
+          <button className="provider-add" onClick={() => applyKind("custom")}>+ Adicionar provider</button>
+        </div>
+        <div className="provider-detail">
+          <div className="provider-detail-title">
+            <ProviderLogo kind={kind} />
+            <h3>{name}</h3>
+          </div>
+          <div className="detail-block">
+            <strong>Status</strong>
+            <p className={selected ? "ok" : "bad"}>{status || (selected ? "Conectado. A chave fica no servidor." : "Não conectado. Informe a chave e conecte.")}</p>
+          </div>
+          <label>Nome de exibição<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+          <label>URL base<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
+          <label>Modelo<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
+          <label>Protocolo
+            <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
+              <option value="openai">OpenAI compatível</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </label>
+          <div className="detail-block">
+            <strong>Conta</strong>
+            <p>A chave de API fica só no servidor e não volta para a tela.</p>
+            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={selected?.has_key ? "chave salva" : "cole a chave de API"} />
+          </div>
+          <div className="row">
+            <button className="solid" onClick={save}>Conectar</button>
+            {selected ? <button className="ghost" onClick={() => activate(selected.id, selected.name)}>{selected.active ? "Ativo" : "Usar no chat"}</button> : null}
+            {selected ? <button className="ghost" onClick={() => remove(selected.id)}>Remover</button> : null}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function OpenActions({ onFile, onFolder, onRepo }: { onFile: () => void; onFolder: () => void; onRepo: () => void }) {
+  return (
+    <div className="open-actions">
+      <div className="open-row">
+        <button className="chip" onClick={onFile}>Abrir arquivo</button>
+        <button className="chip" onClick={onFolder}>Abrir pasta</button>
+        <button className="chip" onClick={onRepo}>Conectar repo</button>
+      </div>
+    </div>
+  );
+}
+
+function RepoPopup({
+  onClose,
+  onError,
+  onConnect,
+}: {
+  onClose: () => void;
+  onError: (value: string) => void;
+  onConnect: (url: string, hostId?: string) => Promise<void>;
+}) {
+  const hosts = [
+    { kind: "github", name: "GitHub", hint: "Token com acesso aos repositórios" },
+    { kind: "gitlab", name: "GitLab", hint: "Personal access token" },
+    { kind: "bitbucket", name: "Bitbucket", hint: "Token ou usuário:senha de app" },
+    { kind: "azure", name: "Azure DevOps", hint: "PAT e organização" },
+    { kind: "url", name: "URL Git", hint: "Clone direto por URL" },
+  ];
+  const [kind, setKind] = useState("github");
+  const [token, setToken] = useState("");
+  const [org, setOrg] = useState("");
+  const [url, setUrl] = useState("");
+  const [saved, setSaved] = useState<RepoHost[]>([]);
+  const [repos, setRepos] = useState<RemoteRepo[]>([]);
+  const [hostId, setHostId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<RepoHost[]>("/api/repos/hosts").then(setSaved).catch((err: Error) => onError(err.message));
+  }, [onError]);
+
+  async function connectHost() {
+    setBusy(true);
+    try {
+      const base = kind === "azure" ? `https://dev.azure.com/${org.trim()}` : undefined;
+      const host = await api<RepoHost>("/api/repos/hosts", {
+        method: "POST",
+        body: JSON.stringify({ kind, token, base_url: base, name: hosts.find((item) => item.kind === kind)?.name }),
+      });
+      setToken("");
+      setHostId(host.id);
+      setSaved(await api<RepoHost[]>("/api/repos/hosts"));
+      setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${host.id}/repos`));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadHost(id: string) {
+    setBusy(true);
+    try {
+      setHostId(id);
+      setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${id}/repos`));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal repo-modal" onClick={(event) => event.stopPropagation()}>
+        <h2>Conectar repositório</h2>
+        <div className="repo-hosts">
+          {hosts.map((host) => (
+            <button key={host.kind} className={`repo-host ${kind === host.kind ? "on" : ""}`} onClick={() => { setKind(host.kind); setRepos([]); }}>
+              <RepoLogo kind={host.kind} />
+              <span>
+                <strong>{host.name}</strong>
+                <small>{host.hint}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        {kind === "url" ? (
+          <div className="open-form">
+            <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://github.com/org/repo.git" />
+            <button className="solid" onClick={() => onConnect(url)}>Conectar</button>
+          </div>
+        ) : (
+          <>
+            {kind === "azure" ? <input value={org} onChange={(event) => setOrg(event.target.value)} placeholder="Organização" /> : null}
+            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Token de acesso" />
+            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? "Conectando..." : "Conectar e listar repos"}</button>
+          </>
+        )}
+        {saved.length ? (
+          <div className="repo-saved">
+            {saved.map((host) => (
+              <button key={host.id} className={`chip ${hostId === host.id ? "on" : ""}`} onClick={() => loadHost(host.id)}>
+                {host.name} · {host.account}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="repo-list">
+          {repos.map((repo) => (
+            <button key={repo.full_name} className="panel-row" onClick={() => onConnect(repo.clone_url, hostId)}>
+              <span className="label">{repo.full_name}</span>
+              <span className="muted">{repo.private ? "privado" : "público"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; onError: (value: string) => void; onGit: () => void }) {
   const [tree, setTree] = useState<FileNode | null>(null);
-  const [openPath, setOpenPath] = useState("train.py");
+  const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
   const [language, setLanguage] = useState("python");
   const [venv, setVenv] = useState<{ exists: boolean; python: string } | null>(null);
@@ -690,8 +1033,8 @@ function WorkspaceView({ onError, onGit }: { onError: (value: string) => void; o
 
   useEffect(() => {
     refresh();
-    openFile("train.py", true);
-  }, []);
+    openFile(initialFile, true);
+  }, [initialFile]);
 
   return (
     <section className="workspace">

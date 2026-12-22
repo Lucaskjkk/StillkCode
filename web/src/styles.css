@@ -404,6 +404,28 @@ button { cursor: pointer; }
 .mode-card strong { font-size: 16px; }
 .mode-card span { color: var(--muted-foreground); font-size: 12px; }
 .mode-card.on { background: #1a1d25; border-color: rgb(255 255 255 / 18%); }
+.open-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.open-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.open-form {
+  width: min(100%, 520px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.open-form input {
+  height: 34px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: #101218;
+  padding: 0 10px;
+}
 .suggests { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
 .suggest {
   border: 1px solid var(--border);
@@ -516,6 +538,95 @@ button { cursor: pointer; }
   gap: 14px;
 }
 .page h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.page .muted, .provider-row .muted { color: var(--muted-foreground); }
+.logo-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+.logo-mark svg { width: 18px; height: 18px; display: block; }
+.providers-shell {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px 28px;
+}
+.providers-head, .providers-title, .provider-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.providers-head { justify-content: space-between; margin-bottom: 14px; }
+.providers-title h2, .provider-detail h3 { margin: 0; font-size: 18px; }
+.providers-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.providers-list, .provider-detail, .repo-modal {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #101114;
+}
+.providers-list { padding: 8px; display: grid; gap: 4px; }
+.provider-item, .provider-add, .repo-host {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  border-radius: 12px;
+  padding: 8px;
+}
+.provider-item.on, .repo-host.on { background: #1a1d24; }
+.provider-copy, .repo-host > span:not(.logo-mark) { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.repo-host strong, .repo-host small { display: block; }
+.provider-copy small, .repo-host small, .detail-block p { color: var(--muted-foreground); }
+.provider-copy small.ok, .detail-block p.ok { color: #8fbfa3; }
+.provider-copy small.bad, .detail-block p.bad { color: #c98989; }
+.provider-add { color: var(--muted-foreground); }
+.switch {
+  width: 34px;
+  height: 20px;
+  border-radius: 99px;
+  background: #3f3f46;
+  position: relative;
+  flex: 0 0 auto;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+}
+.switch.on { background: #3b82f6; }
+.switch.on::after { left: 16px; }
+.provider-detail { padding: 16px; display: grid; gap: 12px; }
+.provider-detail label, .detail-block { display: grid; gap: 6px; }
+.provider-detail input, .provider-detail select, .repo-modal input {
+  height: 34px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: #0c0d10;
+  padding: 0 10px;
+  color: var(--foreground);
+}
+.detail-block p { margin: 0; }
+.repo-modal { width: min(640px, 100%); display: grid; gap: 10px; }
+.repo-hosts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.repo-saved, .repo-list { display: grid; gap: 6px; }
+.repo-list { max-height: 240px; overflow: auto; }
 .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .chip, .ghost, .solid {
   height: 30px;
@@ -678,7 +789,7 @@ pre {
     pointer-events: auto;
   }
   .stage { grid-column: 1; }
-  .grid2, .workspace, .mode-grid { grid-template-columns: 1fr; }
+  .grid2, .workspace, .mode-grid, .providers-layout, .repo-hosts { grid-template-columns: 1fr; }
   .crumb b { max-width: 42vw; }
   .view-switch { display: none; }
 }

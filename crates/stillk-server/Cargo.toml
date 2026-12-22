@@ -17,6 +17,7 @@ futures-util.workspace = true
 mime_guess.workspace = true
 parking_lot.workspace = true
 portable-pty.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stillk-engine = { path = "../stillk-engine" }
