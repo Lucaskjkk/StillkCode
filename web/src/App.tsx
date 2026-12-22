@@ -271,7 +271,7 @@ export default function App() {
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${projectOpen && panel ? "" : "panel-collapsed"} ${projectOpen ? "" : "no-panel"}`}
+      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}`}
       data-mode={mode}
     >
       <aside className="sidebar">
@@ -359,11 +359,9 @@ export default function App() {
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
-            {projectOpen ? (
-              <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
-                <PanelRight size={15} />
-              </button>
-            ) : null}
+            <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
+              <PanelRight size={15} />
+            </button>
           </div>
         </header>
         {error ? <div className="banner">{error}</div> : null}
@@ -376,7 +374,7 @@ export default function App() {
                     <div className="home">
                       <img src="/mark.svg" alt="" />
                       <h1>O que vamos abrir?</h1>
-                      <p>Escolha um modo. A cor e as sugestões do chat mudam com a seleção.</p>
+                      <p>Escolha um modo. As sugestões do chat mudam com a seleção.</p>
                       <div className="mode-grid">
                         {(Object.keys(MODES) as Mode[]).map((id) => (
                           <button key={id} className={`mode-card ${id} ${mode === id ? "on" : ""}`} onClick={() => chooseMode(id)}>
@@ -439,8 +437,16 @@ export default function App() {
         {terminal ? <TerminalPane /> : null}
       </main>
 
-      {projectOpen && panel ? (
+      {panel ? (
         <aside className="panel">
+          {!projectOpen ? (
+            <div className="panel-card panel-empty">
+              <strong>Painel do projeto</strong>
+              <p>Abra um repositório para ver Git, métricas, modelo e canais.</p>
+              <button className="solid" onClick={() => setPicker(true)}>Abrir projeto</button>
+            </div>
+          ) : (
+          <>
           <div className="panel-tabs">
             {([
               ["git", "Git"],
@@ -605,6 +611,8 @@ export default function App() {
               </div>
             </div>
           ) : null}
+          </>
+          )}
         </aside>
       ) : null}
 
