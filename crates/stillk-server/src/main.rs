@@ -134,6 +134,8 @@ async fn main() -> anyhow::Result<()> {
     let index = web_dir.join("index.html");
     let mut app = Router::new()
         .route("/api/health", get(health))
+        .route("/api/device", get(device_info))
+        .route("/api/git/pull-request", get(git_pull_request))
         .route("/api/workspace", get(get_workspace).post(open_workspace))
         .route("/api/open/file", post(open_file))
         .route("/api/dialog/file", post(dialog_file))
@@ -301,6 +303,40 @@ fn seed_sample(workspace: &Path, store: &Store) -> stillk_engine::Result<()> {
 
 async fn health() -> Json<Value> {
     Json(json!({"ok": true, "name": "StillkCode", "engine": "rust"}))
+}
+
+async fn device_info(State(state): State<AppState>) -> Json<Value> {
+    let workspace = state.inner.lock().workspace.display().to_string();
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "local".into());
+    Json(json!({
+        "host": host,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "workspace": workspace,
+    }))
+}
+
+async fn git_pull_request(State(state): State<AppState>) -> Json<Value> {
+    let workspace = state.inner.lock().workspace.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("gh")
+            .args(["pr", "view", "--json", "title,url,state,number"])
+            .current_dir(workspace)
+            .output()
+    })
+    .await
+    .ok()
+    .and_then(|result| result.ok());
+    let Some(output) = output else {
+        return Json(json!({ "pull_request": null }));
+    };
+    if !output.status.success() {
+        return Json(json!({ "pull_request": null }));
+    }
+    let parsed: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    Json(json!({ "pull_request": parsed }))
 }
 
 async fn get_workspace(State(state): State<AppState>) -> Json<Value> {

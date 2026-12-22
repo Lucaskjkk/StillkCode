@@ -36,7 +36,7 @@ import { ProviderLogo, RepoLogo } from "./logos";
 
 type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers";
 type Mode = "project" | "training" | "dataset";
-type PanelTab = "git" | "metrics" | "model" | "channels";
+type PanelTab = "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 type ProviderItem = {
@@ -84,12 +84,13 @@ export default function App() {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
-  const [panel, setPanel] = useState(true);
+  const [panel, setPanel] = useState(() => window.innerWidth > 820);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("atualiza experimento");
-  const [panelTab, setPanelTab] = useState<PanelTab>("git");
+  const [panelTab, setPanelTab] = useState<PanelTab>("diff");
+  const [panelMenu, setPanelMenu] = useState(false);
   const [repoPopup, setRepoPopup] = useState(false);
   const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
@@ -359,10 +360,10 @@ export default function App() {
           <button className="icon-btn" title="Providers" onClick={() => setView("providers")}>
             <Settings size={15} />
           </button>
-          <button className="icon-btn" title="Git" onClick={() => { setPanel(true); setPanelTab("git"); }}>
+          <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
             <GitBranch size={15} />
           </button>
-          <button className="icon-btn" title="Métricas" onClick={() => { setPanel(true); setPanelTab("metrics"); }}>
+          <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
             <ChartNoAxesColumn size={15} />
           </button>
         </div>
@@ -489,184 +490,25 @@ export default function App() {
         {terminal ? <TerminalPane /> : null}
       </main>
 
-      {panel ? (
-        <aside className="panel">
-          {!projectOpen ? (
-            <div className="panel-card panel-empty">
-              <strong>Painel do projeto</strong>
-              <p>Abra um arquivo, uma pasta ou conecte um repositório para ver Git, métricas, modelo e canais.</p>
-              <button className="solid" onClick={() => chooseMode(mode)}>Abrir arquivo, pasta ou repo</button>
-            </div>
-          ) : (
-          <>
-          <div className="panel-tabs">
-            {([
-              ["git", "Git"],
-              ["metrics", "Métricas"],
-              ["model", "Modelo"],
-              ["channels", "Canais"],
-            ] as [PanelTab, string][]).map(([id, label]) => (
-              <button key={id} className={panelTab === id ? "on" : ""} onClick={() => setPanelTab(id)}>{label}</button>
-            ))}
-          </div>
-          {panelTab === "git" ? (
-            <>
-              <div className="panel-card">
-                <button className="panel-row" onClick={() => setView("workspace")}>
-                  <span className="label">{projectName}</span>
-                  <FolderGit2 size={14} />
-                </button>
-                <button className="panel-row" onClick={() => setView("workspace")}>
-                  <span className="label">Abrir no editor</span>
-                  <span className="muted">train.py</span>
-                </button>
-                <button className="panel-row" onClick={() => setView("pipelines")}>
-                  <span className="label"><Plus size={14} /> Pipelines</span>
-                </button>
-              </div>
-              <div className="panel-card">
-                <div className="panel-row">
-                  <span className="label"><GitBranch size={13} /> {branch}</span>
-                </div>
-                <div className="panel-form">
-                  <input value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
-                  <button
-                    className="solid"
-                    onClick={async () => {
-                      try {
-                        await api("/api/git/commit", { method: "POST", body: JSON.stringify({ message: commitMsg }) });
-                        await refreshGit();
-                      } catch (err) {
-                        setError((err as Error).message);
-                      }
-                    }}
-                  >
-                    Commit
-                  </button>
-                  <button
-                    className="ghost"
-                    onClick={async () => {
-                      try {
-                        await api("/api/git/push", { method: "POST" });
-                        await refreshGit();
-                      } catch (err) {
-                        setError((err as Error).message);
-                      }
-                    }}
-                  >
-                    Push
-                  </button>
-                  <p className="muted">{remote ? remote : "Sem remote. O commit fica neste repositório."}</p>
-                </div>
-                <div className="panel-row">
-                  <span className="label">Changes</span>
-                  <span><span className="plus">+{added || gitFiles.length}</span> <span className="minus">-{removed}</span></span>
-                </div>
-                <div className="change-list">
-                  {gitFiles.length === 0 ? <div className="change-item">árvore limpa</div> : null}
-                  {gitFiles.map((file) => (
-                    <div key={file.path} className="change-item">
-                      <span>{file.path}</span>
-                      <span>{file.status}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="change-list">
-                  {gitLog.slice(0, 6).map((item) => (
-                    <div key={item.hash} className="change-item">
-                      <span>{item.subject}</span>
-                      <span>{item.hash}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          ) : null}
-          {panelTab === "metrics" ? (
-            <div className="panel-card">
-              <div className="panel-row"><span className="label">Último run</span><span>{latestRun?.name || "—"}</span></div>
-              <div className="panel-row"><span className="label">Accuracy</span><span>{latestAccuracy != null ? Number(latestAccuracy).toFixed(3) : "—"}</span></div>
-              <div className="panel-row"><span className="label">Runs</span><span>{runs.length}</span></div>
-              <div className="panel-form">
-                <button className="solid" onClick={() => setView("experiments")}>Abrir métricas</button>
-                <button
-                  className="ghost"
-                  onClick={async () => {
-                    try {
-                      await api("/api/train/sample", { method: "POST" });
-                      await refreshSide();
-                    } catch (err) {
-                      setError((err as Error).message);
-                    }
-                  }}
-                >
-                  Treinar amostra
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {panelTab === "model" ? (
-            <div className="panel-card">
-              <div className="panel-form">
-                <label className="muted">Modelo do chat</label>
-                <select value={model} onChange={(e) => changeModel(e.target.value)}>
-                  {modelChoices.map((item) => <option key={item}>{item}</option>)}
-                </select>
-                <p className="muted">A troca vale para as próximas mensagens deste chat.</p>
-                <button className="ghost" onClick={() => setView("registry")}>Abrir registry</button>
-              </div>
-            </div>
-          ) : null}
-          {panelTab === "channels" ? (
-            <div className="panel-card">
-              <div className="panel-form">
-                <select value={channelKind} onChange={(e) => setChannelKind(e.target.value)}>
-                  <option value="terminal">Terminal</option>
-                  <option value="sql">PostgreSQL / MySQL</option>
-                  <option value="inference">Inferência</option>
-                </select>
-                <input value={channelName} onChange={(e) => setChannelName(e.target.value)} placeholder="Nome do canal" />
-                <input value={channelDetail} onChange={(e) => setChannelDetail(e.target.value)} placeholder="URL ou detalhe" />
-                <button
-                  className="solid"
-                  onClick={async () => {
-                    try {
-                      if (channelKind === "sql" && channelDetail) {
-                        await api("/api/sql/connections", {
-                          method: "POST",
-                          body: JSON.stringify({ name: channelName, engine: channelDetail.startsWith("mysql") ? "mysql" : "postgres", url: channelDetail }),
-                        });
-                      }
-                      await api("/api/channels", {
-                        method: "POST",
-                        body: JSON.stringify({ kind: channelKind, name: channelName, detail: channelDetail }),
-                      });
-                      if (channelKind === "terminal") setTerminal(true);
-                      if (channelKind === "inference") setView("pipelines");
-                      await refreshSide();
-                    } catch (err) {
-                      setError((err as Error).message);
-                    }
-                  }}
-                >
-                  Conectar canal
-                </button>
-              </div>
-              <div className="change-list">
-                {channels.length === 0 ? <div className="change-item">nenhum canal conectado</div> : null}
-                {channels.map((channel) => (
-                  <div key={channel.id} className="change-item">
-                    <span>{channel.name}</span>
-                    <span>{channel.status}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          </>
-          )}
+      <aside className="panel">
+          <RightPanel
+            tab={panelTab}
+            menu={panelMenu}
+            projectOpen={projectOpen}
+            workspace={workspace}
+            branch={branch}
+            remote={remote}
+            gitFiles={gitFiles}
+            channels={channels}
+            model={model}
+            onTab={(tab) => { setPanelTab(tab); setPanelMenu(false); }}
+            onMenu={() => setPanelMenu((value) => !value)}
+            onCloseMenu={() => setPanelMenu(false)}
+            onMinimize={() => setPanel(false)}
+            onOpenFile={(path) => { setOpenedFile(path); setView("workspace"); }}
+            onError={setError}
+          />
         </aside>
-      ) : null}
 
       {repoPopup ? (
         <RepoPopup
@@ -675,6 +517,192 @@ export default function App() {
           onConnect={connectRepo}
         />
       ) : null}
+    </div>
+  );
+}
+
+const PANEL_ITEMS: { id: PanelTab; label: string; key: string }[] = [
+  { id: "browser", label: "Navegador", key: "B" },
+  { id: "terminal", label: "Terminal", key: "T" },
+  { id: "files", label: "Arquivos", key: "F" },
+  { id: "diff", label: "Diff", key: "D" },
+  { id: "pull", label: "Pull request", key: "P" },
+  { id: "linked", label: "Itens ligados", key: "L" },
+  { id: "device", label: "Dispositivo", key: "M" },
+  { id: "agents", label: "Subagentes", key: "A" },
+  { id: "sidechat", label: "Chat lateral", key: "S" },
+];
+
+function RightPanel({
+  tab,
+  menu,
+  projectOpen,
+  workspace,
+  branch,
+  remote,
+  gitFiles,
+  channels,
+  model,
+  onTab,
+  onMenu,
+  onCloseMenu,
+  onMinimize,
+  onOpenFile,
+  onError,
+}: {
+  tab: PanelTab;
+  menu: boolean;
+  projectOpen: boolean;
+  workspace: string;
+  branch: string;
+  remote: string | null;
+  gitFiles: { path: string; status: string }[];
+  channels: { id: string; name: string; status: string }[];
+  model: string;
+  onTab: (tab: PanelTab) => void;
+  onMenu: () => void;
+  onCloseMenu: () => void;
+  onMinimize: () => void;
+  onOpenFile: (path: string) => void;
+  onError: (value: string) => void;
+}) {
+  const [tree, setTree] = useState<FileNode | null>(null);
+  const [diff, setDiff] = useState("");
+  const [device, setDevice] = useState<{ host: string; os: string; arch: string; workspace: string } | null>(null);
+  const [pull, setPull] = useState<{ title: string; url: string; state: string; number: number } | null>(null);
+  const [browserUrl, setBrowserUrl] = useState("https://example.com");
+  const [sideDraft, setSideDraft] = useState("");
+  const [sideMessages, setSideMessages] = useState<string[]>([]);
+  const current = PANEL_ITEMS.find((item) => item.id === tab) || PANEL_ITEMS[3];
+
+  useEffect(() => {
+    if (!projectOpen) {
+      setTree(null);
+      setDiff("");
+      setPull(null);
+      return;
+    }
+    api<FileNode>("/api/files").then(setTree).catch((err: Error) => onError(err.message));
+    api<{ diff: string }>("/api/git/diff").then((data) => setDiff(data.diff || "")).catch((err: Error) => onError(err.message));
+    api<{ pull_request: { title: string; url: string; state: string; number: number } | null }>("/api/git/pull-request")
+      .then((data) => setPull(data.pull_request))
+      .catch((err: Error) => onError(err.message));
+  }, [projectOpen, tab, onError]);
+
+  useEffect(() => {
+    api<{ host: string; os: string; arch: string; workspace: string }>("/api/device")
+      .then(setDevice)
+      .catch((err: Error) => onError(err.message));
+  }, [onError, workspace]);
+
+  return (
+    <div className="right-panel" onClick={onCloseMenu}>
+      <div className="right-head">
+        <button className="right-tab" onClick={(event) => { event.stopPropagation(); onMenu(); }}>
+          <span>{current.label}</span>
+        </button>
+        <button className="icon-btn" title="Painéis" onClick={(event) => { event.stopPropagation(); onMenu(); }}><Plus size={15} /></button>
+        <button className="icon-btn" title="Minimizar" onClick={onMinimize}><PanelRight size={15} /></button>
+      </div>
+      {menu ? (
+        <div className="right-menu" onClick={(event) => event.stopPropagation()}>
+          {PANEL_ITEMS.map((item) => (
+            <button key={item.id} className={tab === item.id ? "on" : ""} onClick={() => onTab(item.id)}>
+              <span>{item.label}</span>
+              <kbd>{item.key}</kbd>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="right-body">
+        {tab === "diff" ? (
+          !projectOpen || (!diff.trim() && gitFiles.length === 0) ? (
+            <p className="right-empty">Nenhuma alteração nesta seleção.</p>
+          ) : (
+            <div className="right-stack">
+              {gitFiles.map((file) => (
+                <button key={file.path} className="panel-row" onClick={() => onOpenFile(file.path)}>
+                  <span className="label">{file.path}</span>
+                  <span className="muted">{file.status}</span>
+                </button>
+              ))}
+              {diff.trim() ? <pre className="right-pre">{diff}</pre> : null}
+            </div>
+          )
+        ) : null}
+        {tab === "files" ? (
+          !projectOpen || !tree ? (
+            <p className="right-empty">Abra uma pasta para ver os arquivos.</p>
+          ) : (
+            <PanelFileTree node={tree} onOpen={onOpenFile} />
+          )
+        ) : null}
+        {tab === "terminal" ? <TerminalPane embedded /> : null}
+        {tab === "browser" ? (
+          <div className="right-stack">
+            <input value={browserUrl} onChange={(event) => setBrowserUrl(event.target.value)} />
+            <iframe className="right-frame" title="Navegador" src={browserUrl} />
+          </div>
+        ) : null}
+        {tab === "pull" ? (
+          pull ? (
+            <div className="right-stack">
+              <strong>#{pull.number} {pull.title}</strong>
+              <span className="muted">{pull.state}</span>
+              <a href={pull.url} target="_blank" rel="noreferrer">{pull.url}</a>
+            </div>
+          ) : (
+            <p className="right-empty">{projectOpen ? `Nenhum pull request em ${branch}${remote ? ` · ${remote}` : ""}.` : "Nenhum pull request nesta seleção."}</p>
+          )
+        ) : null}
+        {tab === "linked" ? (
+          <div className="right-stack">
+            <div className="panel-row"><span className="label">Modelo</span><span>{model}</span></div>
+            <div className="panel-row"><span className="label">Branch</span><span>{projectOpen ? branch : "—"}</span></div>
+            {channels.length === 0 ? <p className="right-empty">Nenhum item ligado.</p> : null}
+            {channels.map((channel) => (
+              <div key={channel.id} className="panel-row"><span className="label">{channel.name}</span><span>{channel.status}</span></div>
+            ))}
+          </div>
+        ) : null}
+        {tab === "device" ? (
+          <div className="right-stack">
+            <div className="panel-row"><span className="label">Máquina</span><span>{device?.host || "—"}</span></div>
+            <div className="panel-row"><span className="label">Sistema</span><span>{device ? `${device.os} ${device.arch}` : "—"}</span></div>
+            <div className="panel-row"><span className="label">Workspace</span><span>{projectOpen ? (workspace || device?.workspace) : "nenhum"}</span></div>
+          </div>
+        ) : null}
+        {tab === "agents" ? <p className="right-empty">Nenhum subagente nesta sessão.</p> : null}
+        {tab === "sidechat" ? (
+          <div className="right-stack side-chat">
+            {sideMessages.length === 0 ? <p className="right-empty">Chat lateral vazio.</p> : null}
+            {sideMessages.map((item, index) => <div key={index} className="change-item">{item}</div>)}
+            <input
+              value={sideDraft}
+              onChange={(event) => setSideDraft(event.target.value)}
+              placeholder="Nota do chat lateral"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && sideDraft.trim()) {
+                  setSideMessages((prev) => [...prev, sideDraft.trim()]);
+                  setSideDraft("");
+                }
+              }}
+            />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function PanelFileTree({ node, onOpen }: { node: FileNode; onOpen: (path: string) => void }) {
+  if (node.kind === "file") {
+    return <button className="file" onClick={() => onOpen(node.path)}>{node.name}</button>;
+  }
+  return (
+    <div>
+      {node.path ? <div className="folder">{node.name}</div> : null}
+      {node.children.map((child) => <PanelFileTree key={child.path || child.name} node={child} onOpen={onOpen} />)}
     </div>
   );
 }
@@ -1155,7 +1183,7 @@ function FileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string
   );
 }
 
-function TerminalPane() {
+function TerminalPane({ embedded = false }: { embedded?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
@@ -1177,8 +1205,8 @@ function TerminalPane() {
     };
   }, []);
   return (
-    <div className="terminal-drawer">
-      <div className="tabs"><span className="muted">Terminal</span></div>
+    <div className={embedded ? "terminal-drawer embedded" : "terminal-drawer"}>
+      {embedded ? null : <div className="tabs"><span className="muted">Terminal</span></div>}
       <div ref={host} className="termhost" />
     </div>
   );
