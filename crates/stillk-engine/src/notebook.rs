@@ -1,0 +1,168 @@
+use std::path::Path;
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::error::{EngineError, Result};
+use crate::files;
+use crate::paths::resolve_under;
+use crate::venv::resolve_python;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Notebook {
+    pub path: String,
+    pub cells: Vec<NotebookCell>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotebookCell {
+    pub index: usize,
+    pub cell_type: String,
+    pub source: String,
+    pub outputs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CellResult {
+    pub index: usize,
+    pub stdout: String,
+    pub stderr: String,
+    pub ok: bool,
+}
+
+pub fn list(root: &Path) -> Result<Vec<String>> {
+    files::list_by_ext(root, &["ipynb"])
+}
+
+pub fn load(root: &Path, rel: &str) -> Result<Notebook> {
+    let raw = files::read_text(root, rel)?;
+    let value: Value = serde_json::from_str(&raw)?;
+    let cells = value
+        .get("cells")
+        .and_then(|c| c.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            let source = join_source(cell.get("source"));
+            let outputs = cell
+                .get("outputs")
+                .and_then(|o| o.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            item.get("text")
+                                .map(join_source_value)
+                                .or_else(|| item.get("data")?.get("text/plain").map(join_source_value))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            NotebookCell {
+                index,
+                cell_type: cell
+                    .get("cell_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("code")
+                    .to_string(),
+                source,
+                outputs,
+            }
+        })
+        .collect();
+    Ok(Notebook {
+        path: rel.to_string(),
+        cells,
+    })
+}
+
+pub fn run_cell(root: &Path, rel: &str, index: usize) -> Result<CellResult> {
+    let notebook = load(root, rel)?;
+    let cell = notebook
+        .cells
+        .get(index)
+        .ok_or_else(|| EngineError::msg("célula inexistente"))?;
+    if cell.cell_type != "code" {
+        return Ok(CellResult {
+            index,
+            stdout: cell.source.clone(),
+            stderr: String::new(),
+            ok: true,
+        });
+    }
+    let python = resolve_python(root);
+    let prelude = notebook
+        .cells
+        .iter()
+        .take(index)
+        .filter(|c| c.cell_type == "code")
+        .map(|c| c.source.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let script = format!("{prelude}\n{}\n", cell.source);
+    let output = Command::new(python)
+        .args(["-c", &script])
+        .current_dir(root)
+        .output()?;
+    let result = CellResult {
+        index,
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        ok: output.status.success(),
+    };
+    persist_output(root, rel, index, &result)?;
+    Ok(result)
+}
+
+pub fn run_all(root: &Path, rel: &str) -> Result<Vec<CellResult>> {
+    let notebook = load(root, rel)?;
+    let mut results = Vec::new();
+    for cell in notebook.cells {
+        if cell.cell_type == "code" {
+            results.push(run_cell(root, rel, cell.index)?);
+        }
+    }
+    Ok(results)
+}
+
+fn persist_output(root: &Path, rel: &str, index: usize, result: &CellResult) -> Result<()> {
+    let path = resolve_under(root, rel)?;
+    let raw = std::fs::read_to_string(&path)?;
+    let mut value: Value = serde_json::from_str(&raw)?;
+    if let Some(cells) = value.get_mut("cells").and_then(|c| c.as_array_mut()) {
+        if let Some(cell) = cells.get_mut(index) {
+            let text = if result.ok {
+                result.stdout.clone()
+            } else {
+                format!("{}{}", result.stdout, result.stderr)
+            };
+            cell["outputs"] = json!([{
+                "output_type": "stream",
+                "name": if result.ok { "stdout" } else { "stderr" },
+                "text": text
+            }]);
+            cell["execution_count"] = json!(index + 1);
+        }
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&value)?)?;
+    Ok(())
+}
+
+fn join_source(value: Option<&Value>) -> String {
+    value.map(join_source_value).unwrap_or_default()
+}
+
+fn join_source_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_str())
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
+}

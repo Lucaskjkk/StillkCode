@@ -1,0 +1,926 @@
+mod terminal;
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clap::Parser;
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use stillk_engine::copilot;
+use stillk_engine::dataset;
+use stillk_engine::files;
+use stillk_engine::git;
+use stillk_engine::notebook;
+use stillk_engine::projects::{self, CreateProject};
+use stillk_engine::runtime;
+use stillk_engine::sql;
+use stillk_engine::store::Store;
+use stillk_engine::venv;
+use stillk_engine::EngineError;
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser, Debug)]
+struct Args {
+    #[arg(long, default_value = "127.0.0.1")]
+    host: String,
+    #[arg(long, default_value_t = 7420)]
+    port: u16,
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+    #[arg(long)]
+    web: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+struct AppState {
+    inner: Arc<Mutex<Inner>>,
+}
+
+struct Inner {
+    data_dir: PathBuf,
+    workspace: PathBuf,
+    store: Store,
+}
+
+struct ApiError(EngineError);
+
+impl From<EngineError> for ApiError {
+    fn from(value: EngineError) -> Self {
+        Self(value)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = StatusCode::BAD_REQUEST;
+        (status, Json(json!({ "error": self.0.to_string() }))).into_response()
+    }
+}
+
+type ApiResult<T> = Result<Json<T>, ApiError>;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("stillk=info".parse()?))
+        .init();
+    let args = Args::parse();
+    let data_dir = default_data_dir();
+    std::fs::create_dir_all(&data_dir)?;
+    let store = Store::open(&data_dir.join("stillk.db"))?;
+    let workspace = args
+        .workspace
+        .clone()
+        .unwrap_or_else(|| default_workspace(&data_dir));
+    std::fs::create_dir_all(&workspace)?;
+    seed_sample(&workspace, &store)?;
+    projects::open_existing(&store, &workspace)?;
+
+    let state = AppState {
+        inner: Arc::new(Mutex::new(Inner {
+            data_dir,
+            workspace,
+            store,
+        })),
+    };
+
+    let scheduler = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let (root, due) = {
+                let guard = scheduler.inner.lock();
+                let due = runtime::due_pipelines(&guard.store).unwrap_or_default();
+                (guard.workspace.clone(), due)
+            };
+            for pipeline_id in due {
+                let started = {
+                    let guard = scheduler.inner.lock();
+                    runtime::begin_pipeline(&guard.store, &pipeline_id)
+                };
+                if let Ok((run_id, steps)) = started {
+                    let root_clone = root.clone();
+                    let executed = tokio::task::spawn_blocking(move || {
+                        runtime::execute_pipeline_steps(&root_clone, &steps)
+                    })
+                    .await;
+                    if let Ok((ok, log)) = executed {
+                        let guard = scheduler.inner.lock();
+                        let _ = guard.store.finish_pipeline_run(
+                            &run_id,
+                            if ok { "completed" } else { "failed" },
+                            &log,
+                        );
+                    }
+                }
+            }
+        }
+    });
+
+    let web_dir = args.web.unwrap_or_else(default_web_dir);
+    let index = web_dir.join("index.html");
+    let mut app = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/workspace", get(get_workspace).post(open_workspace))
+        .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/files", get(list_files))
+        .route("/api/files/read", get(read_file))
+        .route("/api/files/write", post(write_file))
+        .route("/api/files/create", post(create_file))
+        .route("/api/files/delete", post(delete_file))
+        .route("/api/git/status", get(git_status))
+        .route("/api/git/diff", get(git_diff))
+        .route("/api/git/log", get(git_log))
+        .route("/api/git/commit", post(git_commit))
+        .route("/api/venv", get(venv_info).post(venv_create))
+        .route("/api/venv/install", post(venv_install))
+        .route("/api/notebooks", get(list_notebooks))
+        .route("/api/notebooks/load", get(load_notebook))
+        .route("/api/notebooks/run", post(run_notebook))
+        .route("/api/datasets", get(list_datasets))
+        .route("/api/datasets/preview", get(preview_dataset))
+        .route("/api/datasets/profile", get(profile_dataset))
+        .route("/api/datasets/correlation", get(corr_dataset))
+        .route("/api/datasets/distribution", get(dist_dataset))
+        .route("/api/datasets/outliers", get(outlier_dataset))
+        .route("/api/sql/connections", get(list_sql).post(save_sql))
+        .route("/api/sql/query", post(run_sql))
+        .route("/api/experiments", get(list_experiments).post(create_experiment))
+        .route("/api/runs", get(list_runs).post(start_run))
+        .route("/api/runs/{id}", get(get_run))
+        .route("/api/runs/{id}/params", post(log_params))
+        .route("/api/runs/{id}/metrics", post(log_metrics))
+        .route("/api/runs/{id}/artifacts", post(log_artifact))
+        .route("/api/runs/{id}/finish", post(finish_run))
+        .route("/api/runs/compare", post(compare_runs))
+        .route("/api/models", get(list_models).post(create_model))
+        .route("/api/models/{id}", get(get_model))
+        .route("/api/models/{id}/versions", post(register_version))
+        .route("/api/models/{id}/versions/{version}/stage", post(set_stage))
+        .route("/api/models/{id}/versions/{version}/export", post(export_version))
+        .route("/api/models/{id}/history", get(model_history))
+        .route("/api/pipelines", get(list_pipelines).post(save_pipeline))
+        .route("/api/pipelines/{id}/run", post(run_pipeline))
+        .route("/api/pipeline-runs", get(list_pipeline_runs))
+        .route("/api/deployments", get(list_deployments).post(create_deployment))
+        .route("/api/infer/{id}", post(infer))
+        .route("/api/drift/check", post(check_drift))
+        .route("/api/drift", get(list_drift))
+        .route("/api/copilot/analyze", post(copilot_analyze))
+        .route("/api/copilot/ask", post(copilot_ask))
+        .route("/api/train/sample", post(train_sample))
+        .route("/api/terminal", get(terminal_ws))
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    if index.exists() {
+        app = app.fallback_service(
+            ServeDir::new(&web_dir).not_found_service(ServeFile::new(index)),
+        );
+    }
+
+    let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;
+    tracing::info!("StillkCode em http://{addr}");
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn default_data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("STILLK_HOME") {
+        return PathBuf::from(dir);
+    }
+    dirs_home().join(".stillkcode")
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn default_workspace(data_dir: &Path) -> PathBuf {
+    let sample = PathBuf::from("samples/iris-classifier");
+    if sample.exists() {
+        return sample.canonicalize().unwrap_or(sample);
+    }
+    data_dir.join("workspace")
+}
+
+fn default_web_dir() -> PathBuf {
+    let dist = PathBuf::from("web/dist");
+    if dist.exists() {
+        dist
+    } else {
+        PathBuf::from("web")
+    }
+}
+
+fn seed_sample(workspace: &Path, store: &Store) -> stillk_engine::Result<()> {
+    if store.list_experiments()?.is_empty() {
+        let experiment = store.create_experiment("iris-baseline", None)?;
+        let run_a = store.start_run(&experiment.id, "logreg-lr-0.1")?;
+        store.log_param(&run_a.id, "lr", "0.1")?;
+        store.log_param(&run_a.id, "epochs", "40")?;
+        for step in 0..12 {
+            let loss = 1.1 * (-0.18 * step as f64).exp() + 0.08;
+            let acc = 0.55 + 0.035 * step as f64;
+            store.log_metric(&run_a.id, "loss", loss, step)?;
+            store.log_metric(&run_a.id, "accuracy", acc.min(0.96), step)?;
+        }
+        store.finish_run(&run_a.id, "completed", Some("baseline"))?;
+        let run_b = store.start_run(&experiment.id, "logreg-lr-0.03")?;
+        store.log_param(&run_b.id, "lr", "0.03")?;
+        store.log_param(&run_b.id, "epochs", "40")?;
+        for step in 0..12 {
+            let loss = 1.2 * (-0.12 * step as f64).exp() + 0.12;
+            let acc = 0.5 + 0.03 * step as f64;
+            store.log_metric(&run_b.id, "loss", loss, step)?;
+            store.log_metric(&run_b.id, "accuracy", acc.min(0.91), step)?;
+        }
+        store.finish_run(&run_b.id, "completed", Some("lr menor"))?;
+        let model = store.create_model("iris-logreg", "classification")?;
+        let artifact = workspace.join("artifacts").join("model.json");
+        if artifact.exists() {
+            store.register_version(
+                &model.id,
+                Some(&run_a.id),
+                &json!({"accuracy": 0.96, "loss": 0.11}),
+                "artifacts/model.json",
+                Some("exportação inicial"),
+            )?;
+        }
+    }
+    if store.list_pipelines()?.is_empty() {
+        store.save_pipeline(
+            "treino-iris",
+            &json!({
+                "steps": [
+                    {"name": "perfil", "kind": "profile", "dataset": "data/iris.csv"},
+                    {"name": "treino", "kind": "train", "command": "train.py"}
+                ]
+            }),
+            Some("every 60m"),
+        )?;
+    }
+    Ok(())
+}
+
+async fn health() -> Json<Value> {
+    Json(json!({"ok": true, "name": "StillkCode", "engine": "rust"}))
+}
+
+async fn get_workspace(State(state): State<AppState>) -> Json<Value> {
+    let guard = state.inner.lock();
+    Json(json!({
+        "path": guard.workspace.display().to_string(),
+        "data_dir": guard.data_dir.display().to_string(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct OpenWorkspace {
+    path: String,
+}
+
+async fn open_workspace(
+    State(state): State<AppState>,
+    Json(body): Json<OpenWorkspace>,
+) -> ApiResult<Value> {
+    let path = PathBuf::from(&body.path);
+    if !path.exists() {
+        return Err(EngineError::msg("workspace não encontrado").into());
+    }
+    let mut guard = state.inner.lock();
+    projects::open_existing(&guard.store, &path)?;
+    guard.workspace = path.canonicalize().unwrap_or(path);
+    Ok(Json(json!({ "path": guard.workspace.display().to_string() })))
+}
+
+async fn list_projects(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_projects()?)))
+}
+
+async fn create_project(
+    State(state): State<AppState>,
+    Json(body): Json<CreateProject>,
+) -> ApiResult<Value> {
+    let mut guard = state.inner.lock();
+    let project = projects::create(&guard.data_dir, &guard.store, &body)?;
+    guard.workspace = PathBuf::from(&project.path);
+    Ok(Json(json!(project)))
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    path: Option<String>,
+    column: Option<String>,
+}
+
+async fn list_files(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(files::tree(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or(""),
+        6
+    )?)))
+}
+
+async fn read_file(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let path = query.path.unwrap_or_default();
+    Ok(Json(json!({
+        "path": path,
+        "content": files::read_text(&guard.workspace, &path)?,
+        "language": files::language_for(&path),
+    })))
+}
+
+#[derive(Deserialize)]
+struct WriteFile {
+    path: String,
+    content: String,
+}
+
+async fn write_file(State(state): State<AppState>, Json(body): Json<WriteFile>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    files::write_text(&guard.workspace, &body.path, &body.content)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct CreateFile {
+    path: String,
+    kind: String,
+}
+
+async fn create_file(State(state): State<AppState>, Json(body): Json<CreateFile>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    files::create_entry(&guard.workspace, &body.path, &body.kind)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn delete_file(State(state): State<AppState>, Json(body): Json<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    files::delete_entry(&guard.workspace, body.path.as_deref().unwrap_or(""))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn git_status(State(state): State<AppState>) -> Json<Value> {
+    let guard = state.inner.lock();
+    Json(json!(git::status(&guard.workspace)))
+}
+
+async fn git_diff(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!({ "diff": git::diff(&guard.workspace).unwrap_or_default() })))
+}
+
+async fn git_log(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(git::log(&guard.workspace, 20).unwrap_or_default())))
+}
+
+#[derive(Deserialize)]
+struct CommitBody {
+    message: String,
+}
+
+async fn git_commit(State(state): State<AppState>, Json(body): Json<CommitBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    git::commit(&guard.workspace, &body.message)?;
+    Ok(Json(json!(git::status(&guard.workspace))))
+}
+
+async fn venv_info(State(state): State<AppState>) -> Json<Value> {
+    let guard = state.inner.lock();
+    Json(json!(venv::info(&guard.workspace)))
+}
+
+async fn venv_create(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(venv::create(&guard.workspace)?)))
+}
+
+#[derive(Deserialize)]
+struct InstallBody {
+    packages: Vec<String>,
+}
+
+async fn venv_install(State(state): State<AppState>, Json(body): Json<InstallBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(venv::install(&guard.workspace, &body.packages)?)))
+}
+
+async fn list_notebooks(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(notebook::list(&guard.workspace)?)))
+}
+
+async fn load_notebook(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(notebook::load(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or("")
+    )?)))
+}
+
+#[derive(Deserialize)]
+struct RunNotebook {
+    path: String,
+    index: Option<usize>,
+}
+
+async fn run_notebook(State(state): State<AppState>, Json(body): Json<RunNotebook>) -> ApiResult<Value> {
+    let workspace = state.inner.lock().workspace.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        if let Some(index) = body.index {
+            notebook::run_cell(&workspace, &body.path, index).map(|value| json!(value))
+        } else {
+            notebook::run_all(&workspace, &body.path).map(|value| json!(value))
+        }
+    })
+    .await
+    .map_err(|err| EngineError::msg(err.to_string()))??;
+    Ok(Json(result))
+}
+
+async fn list_datasets(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::list_datasets(&guard.workspace)?)))
+}
+
+async fn preview_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::preview(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or("")
+    )?)))
+}
+
+async fn profile_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::profile(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or("")
+    )?)))
+}
+
+async fn corr_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::correlation(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or("")
+    )?)))
+}
+
+async fn dist_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::distribution(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or(""),
+        query.column.as_deref().unwrap_or("")
+    )?)))
+}
+
+async fn outlier_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(dataset::outliers(
+        &guard.workspace,
+        query.path.as_deref().unwrap_or(""),
+        query.column.as_deref()
+    )?)))
+}
+
+async fn list_sql(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let connections = guard.store.list_connections()?;
+    let safe: Vec<Value> = connections
+        .into_iter()
+        .map(|c| json!({"id": c.id, "name": c.name, "engine": c.engine, "created_at": c.created_at}))
+        .collect();
+    Ok(Json(json!(safe)))
+}
+
+#[derive(Deserialize)]
+struct SaveSql {
+    name: String,
+    engine: String,
+    url: String,
+}
+
+async fn save_sql(State(state): State<AppState>, Json(body): Json<SaveSql>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let saved = guard.store.save_connection(&body.name, &body.engine, &body.url)?;
+    Ok(Json(json!({"id": saved.id, "name": saved.name, "engine": saved.engine})))
+}
+
+#[derive(Deserialize)]
+struct RunSql {
+    engine: Option<String>,
+    url: Option<String>,
+    connection_id: Option<String>,
+    query: String,
+}
+
+async fn run_sql(State(state): State<AppState>, Json(body): Json<RunSql>) -> ApiResult<Value> {
+    let (engine, url) = {
+        let guard = state.inner.lock();
+        if let Some(id) = body.connection_id {
+            let conn = guard.store.get_connection(&id)?;
+            (conn.engine, conn.url)
+        } else {
+            (
+                body.engine.unwrap_or_else(|| "postgres".into()),
+                body.url.unwrap_or_default(),
+            )
+        }
+    };
+    Ok(Json(json!(sql::run_query(&engine, &url, &body.query).await?)))
+}
+
+async fn list_experiments(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_experiments()?)))
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+async fn create_experiment(State(state): State<AppState>, Json(body): Json<NameBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.create_experiment(&body.name, None)?)))
+}
+
+#[derive(Deserialize)]
+struct ExperimentQuery {
+    experiment_id: Option<String>,
+}
+
+async fn list_runs(State(state): State<AppState>, Query(query): Query<ExperimentQuery>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_runs(query.experiment_id.as_deref())?)))
+}
+
+#[derive(Deserialize)]
+struct StartRun {
+    experiment_id: String,
+    name: String,
+}
+
+async fn start_run(State(state): State<AppState>, Json(body): Json<StartRun>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.start_run(&body.experiment_id, &body.name)?)))
+}
+
+async fn get_run(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.get_run(&id)?)))
+}
+
+async fn log_params(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    if let Some(map) = body.as_object() {
+        for (key, value) in map {
+            let text = value
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| value.to_string());
+            guard.store.log_param(&id, key, &text)?;
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct MetricBody {
+    key: String,
+    value: f64,
+    step: Option<i64>,
+}
+
+async fn log_metrics(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<MetricBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard
+        .store
+        .log_metric(&id, &body.key, body.value, body.step.unwrap_or(0))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ArtifactBody {
+    name: String,
+    path: String,
+    kind: Option<String>,
+}
+
+async fn log_artifact(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ArtifactBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.log_artifact(
+        &id,
+        &body.name,
+        &body.path,
+        body.kind.as_deref().unwrap_or("file")
+    )?)))
+}
+
+#[derive(Deserialize)]
+struct FinishBody {
+    status: Option<String>,
+    notes: Option<String>,
+}
+
+async fn finish_run(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<FinishBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard.store.finish_run(
+        &id,
+        body.status.as_deref().unwrap_or("completed"),
+        body.notes.as_deref(),
+    )?;
+    Ok(Json(json!(guard.store.get_run(&id)?)))
+}
+
+#[derive(Deserialize)]
+struct CompareBody {
+    ids: Vec<String>,
+}
+
+async fn compare_runs(State(state): State<AppState>, Json(body): Json<CompareBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let runs = body
+        .ids
+        .iter()
+        .map(|id| guard.store.get_run(id))
+        .collect::<stillk_engine::Result<Vec<_>>>()?;
+    Ok(Json(json!(runs)))
+}
+
+async fn list_models(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_models()?)))
+}
+
+#[derive(Deserialize)]
+struct CreateModel {
+    name: String,
+    task: String,
+}
+
+async fn create_model(State(state): State<AppState>, Json(body): Json<CreateModel>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.create_model(&body.name, &body.task)?)))
+}
+
+async fn get_model(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.get_model(&id)?)))
+}
+
+#[derive(Deserialize)]
+struct VersionBody {
+    run_id: Option<String>,
+    metrics: Option<Value>,
+    artifact_path: String,
+    notes: Option<String>,
+}
+
+async fn register_version(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<VersionBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.register_version(
+        &id,
+        body.run_id.as_deref(),
+        &body.metrics.unwrap_or(json!({})),
+        &body.artifact_path,
+        body.notes.as_deref()
+    )?)))
+}
+
+#[derive(Deserialize)]
+struct StageBody {
+    stage: String,
+}
+
+async fn set_stage(
+    State(state): State<AppState>,
+    AxumPath((id, version)): AxumPath<(String, i64)>,
+    Json(body): Json<StageBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard.store.set_stage(&id, version, &body.stage)?;
+    Ok(Json(json!(guard.store.get_model(&id)?)))
+}
+
+#[derive(Deserialize)]
+struct ExportBody {
+    dest: String,
+}
+
+async fn export_version(
+    State(state): State<AppState>,
+    AxumPath((id, version)): AxumPath<(String, i64)>,
+    Json(body): Json<ExportBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let model = guard.store.get_model(&id)?;
+    let found = model
+        .versions
+        .iter()
+        .find(|v| v.version == version)
+        .ok_or_else(|| EngineError::msg("versão não encontrada"))?;
+    let path = runtime::export_model(&guard.workspace, &found.artifact_path, &body.dest)?;
+    Ok(Json(json!({ "path": path })))
+}
+
+async fn model_history(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.model_history(&id)?)))
+}
+
+async fn list_pipelines(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_pipelines()?)))
+}
+
+#[derive(Deserialize)]
+struct PipelineBody {
+    name: String,
+    definition: Value,
+    schedule: Option<String>,
+}
+
+async fn save_pipeline(State(state): State<AppState>, Json(body): Json<PipelineBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.save_pipeline(
+        &body.name,
+        &body.definition,
+        body.schedule.as_deref()
+    )?)))
+}
+
+async fn run_pipeline(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let (workspace, run_id, steps) = {
+        let guard = state.inner.lock();
+        let (run_id, steps) = runtime::begin_pipeline(&guard.store, &id)?;
+        (guard.workspace.clone(), run_id, steps)
+    };
+    let (ok, log) = tokio::task::spawn_blocking(move || runtime::execute_pipeline_steps(&workspace, &steps))
+        .await
+        .map_err(|err| EngineError::msg(err.to_string()))?;
+    state.inner.lock().store.finish_pipeline_run(
+        &run_id,
+        if ok { "completed" } else { "failed" },
+        &log,
+    )?;
+    Ok(Json(json!({ "log": log })))
+}
+
+async fn list_pipeline_runs(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_pipeline_runs(None)?)))
+}
+
+async fn list_deployments(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_deployments()?)))
+}
+
+#[derive(Deserialize)]
+struct DeployBody {
+    model_id: String,
+    version: i64,
+    name: String,
+}
+
+async fn create_deployment(State(state): State<AppState>, Json(body): Json<DeployBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let deployment = guard
+        .store
+        .create_deployment(&body.model_id, body.version, &body.name, "/api/infer")?;
+    let endpoint = format!("/api/infer/{}", deployment.id);
+    Ok(Json(json!({
+        "id": deployment.id,
+        "endpoint": endpoint,
+        "status": deployment.status
+    })))
+}
+
+async fn infer(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let deployment = guard.store.get_deployment(&id)?;
+    let model = guard.store.get_model(&deployment.model_id)?;
+    let version = model
+        .versions
+        .iter()
+        .find(|v| v.version == deployment.version)
+        .ok_or_else(|| EngineError::msg("versão do deploy não encontrada"))?;
+    let path = stillk_engine::paths::resolve_under(&guard.workspace, &version.artifact_path)?;
+    let linear = runtime::load_linear_model(&path)?;
+    Ok(Json(runtime::predict(&linear, &body)?))
+}
+
+#[derive(Deserialize)]
+struct DriftBody {
+    deployment_id: Option<String>,
+    baseline: String,
+    current: String,
+}
+
+async fn check_drift(State(state): State<AppState>, Json(body): Json<DriftBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let detail = runtime::check_drift(&guard.workspace, &body.baseline, &body.current)?;
+    if let Some(deployment_id) = body.deployment_id {
+        let score = detail.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        guard.store.save_drift(&deployment_id, score, &detail)?;
+    }
+    Ok(Json(detail))
+}
+
+async fn list_drift(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_drift(None)?)))
+}
+
+async fn copilot_analyze(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(copilot::analyze_project(&guard.workspace)?)))
+}
+
+#[derive(Deserialize)]
+struct AskBody {
+    question: String,
+}
+
+async fn copilot_ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(copilot::ask(&guard.workspace, &body.question)?)))
+}
+
+async fn train_sample(State(state): State<AppState>) -> ApiResult<Value> {
+    let (workspace, python) = {
+        let guard = state.inner.lock();
+        (
+            guard.workspace.clone(),
+            venv::resolve_python(&guard.workspace),
+        )
+    };
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(python)
+            .arg("train.py")
+            .current_dir(&workspace)
+            .env("STILLK_URL", "http://127.0.0.1:7420")
+            .output()
+    })
+    .await
+    .map_err(|err| EngineError::msg(err.to_string()))?
+    .map_err(|err| EngineError::msg(err.to_string()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if !output.status.success() {
+        return Err(EngineError::msg(format!("{stdout}\n{stderr}")).into());
+    }
+    Ok(Json(json!({ "stdout": stdout, "stderr": stderr })))
+}
+
+async fn terminal_ws(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    let cwd = state.inner.lock().workspace.clone();
+    ws.on_upgrade(move |socket| terminal::handle(socket, cwd))
+}

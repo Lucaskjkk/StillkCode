@@ -1,0 +1,36 @@
+[workspace]
+members = ["crates/stillk-engine", "crates/stillk-server"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+chrono = { version = "0.4", features = ["serde"] }
+csv = "1"
+futures-util = "0.3"
+hex = "0.4"
+parking_lot = "0.12"
+parquet = { version = "54", default-features = false, features = ["arrow", "snap", "zstd"] }
+portable-pty = "0.9"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+arrow-array = "54"
+arrow-schema = "54"
+clap = { version = "4", features = ["derive"] }
+mime_guess = "2"

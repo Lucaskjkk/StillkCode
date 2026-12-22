@@ -1,0 +1,10 @@
+/target
+/web/node_modules
+/web/dist
+/.stillk
+**/.venv
+**/__pycache__
+*.pyc
+.DS_Store
+.env
+.env.*
