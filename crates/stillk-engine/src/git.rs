@@ -11,6 +11,7 @@ pub struct GitStatus {
     pub dirty: bool,
     pub files: Vec<GitFile>,
     pub available: bool,
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,19 +36,34 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
         .map_err(|err| EngineError::msg(format!("git indisponível: {err}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(EngineError::msg(if stderr.is_empty() {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(EngineError::msg(if detail.is_empty() {
             "comando git falhou".into()
         } else {
-            stderr
+            detail
         }));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+pub fn is_repo_root(root: &Path) -> bool {
+    root.join(".git").exists()
+}
+
 pub fn status(root: &Path) -> GitStatus {
+    if !is_repo_root(root) {
+        return GitStatus {
+            branch: "sem-git".into(),
+            dirty: false,
+            files: Vec::new(),
+            available: false,
+            remote: None,
+        };
+    }
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "sem-git".into());
+        .unwrap_or_else(|_| "main".into());
     let porcelain = git(root, &["status", "--porcelain"]).unwrap_or_default();
     let files = porcelain
         .lines()
@@ -57,12 +73,24 @@ pub fn status(root: &Path) -> GitStatus {
             path: line[3..].trim().to_string(),
         })
         .collect::<Vec<_>>();
+    let remote = git(root, &["remote", "get-url", "origin"])
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     GitStatus {
         dirty: !files.is_empty(),
-        available: branch != "sem-git",
+        available: true,
         branch,
         files,
+        remote,
     }
+}
+
+pub fn push(root: &Path) -> Result<String> {
+    if !is_repo_root(root) {
+        return Err(EngineError::msg("este projeto ainda não tem repositório git"));
+    }
+    git(root, &["push", "-u", "origin", "HEAD"])
 }
 
 pub fn diff(root: &Path) -> Result<String> {
@@ -97,15 +125,25 @@ pub fn commit(root: &Path, message: &str) -> Result<String> {
     if message.trim().is_empty() {
         return Err(EngineError::msg("mensagem de commit vazia"));
     }
+    if !is_repo_root(root) {
+        return Err(EngineError::msg("este projeto ainda não tem repositório git"));
+    }
     git(root, &["add", "-A"])?;
+    if !status(root).dirty {
+        return Err(EngineError::msg("não há alterações para commit"));
+    }
     git(root, &["commit", "-m", message])?;
     Ok(status(root).branch)
 }
 
 pub fn init_if_needed(root: &Path) -> Result<()> {
-    if root.join(".git").exists() {
+    if is_repo_root(root) {
         return Ok(());
     }
     git(root, &["init"])?;
+    if git(root, &["config", "user.name"]).is_err() {
+        let _ = git(root, &["config", "user.name", "StillkCode"]);
+        let _ = git(root, &["config", "user.email", "stillk@local"]);
+    }
     Ok(())
 }

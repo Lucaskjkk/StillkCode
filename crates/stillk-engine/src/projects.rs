@@ -39,6 +39,8 @@ pub fn open_existing(store: &Store, path: &Path) -> Result<Project> {
     if !path.exists() {
         return Err(EngineError::msg("pasta do projeto não existe"));
     }
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = path.as_path();
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())

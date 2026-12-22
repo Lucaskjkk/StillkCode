@@ -6,9 +6,6 @@ import "@xterm/xterm/css/xterm.css";
 import {
   ArrowUp,
   ChartNoAxesColumn,
-  ChevronDown,
-  ChevronRight,
-  CircleCheck,
   FolderGit2,
   GitBranch,
   ListFilter,
@@ -36,59 +33,247 @@ import {
 } from "recharts";
 import { api, type FileNode, type Table } from "./api";
 
-type View = "copilot" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines";
+type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines";
+type Mode = "project" | "training" | "dataset";
+type PanelTab = "git" | "metrics" | "model" | "channels";
+type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
+type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 
-const THREADS: { id: View; project: string; title: string; hint: string }[] = [
-  { id: "copilot", project: "iris-classifier", title: "Analisar leakage e features", hint: "main" },
-  { id: "workspace", project: "iris-classifier", title: "Editar train.py e notebook", hint: "workspace" },
-  { id: "datasets", project: "iris-classifier", title: "Explorar iris.csv e parquet", hint: "datasets" },
-  { id: "experiments", project: "iris-classifier", title: "Comparar runs de softmax", hint: "experiments" },
-  { id: "registry", project: "iris-classifier", title: "Versões do iris-logreg", hint: "registry" },
-  { id: "pipelines", project: "iris-classifier", title: "Treino, deploy e drift", hint: "pipelines" },
-];
+const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
+  project: {
+    label: "Projeto",
+    hint: "Abrir código, Git e ambiente",
+    placeholder: "Pergunte sobre o projeto, arquivos ou Git",
+    suggestions: ["Onde está o train.py?", "Como crio o venv?", "Quais arquivos mudaram?"],
+  },
+  training: {
+    label: "Treinamento",
+    hint: "Runs, métricas e modelo",
+    placeholder: "Pergunte sobre treino, loss ou o modelo",
+    suggestions: ["Treine a amostra e mostre a accuracy", "Compare os últimos runs", "Explique a loss deste treino"],
+  },
+  dataset: {
+    label: "Dataset",
+    hint: "Tabelas, nulos e outliers",
+    placeholder: "Pergunte sobre colunas, nulos ou outliers",
+    suggestions: ["Qual o perfil do iris.csv?", "Onde estão os outliers?", "Mostre a correlação das features"],
+  },
+};
 
 export default function App() {
-  const [view, setView] = useState<View>("copilot");
+  const [view, setView] = useState<View>("chat");
+  const [mode, setMode] = useState<Mode>("project");
+  const [projectOpen, setProjectOpen] = useState(() => sessionStorage.getItem("stillk.project") === "1");
   const [workspace, setWorkspace] = useState("");
-  const [branch, setBranch] = useState("main");
+  const [projects, setProjects] = useState<{ id: string; name: string; path: string; language: string }[]>([]);
+  const [branch, setBranch] = useState("sem-git");
+  const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
   const [panel, setPanel] = useState(true);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
-  const [commitOpen, setCommitOpen] = useState(false);
-  const [changesOpen, setChangesOpen] = useState(false);
+  const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("atualiza experimento");
+  const [panelTab, setPanelTab] = useState<PanelTab>("git");
+  const [picker, setPicker] = useState(false);
+  const [projectPath, setProjectPath] = useState("");
+  const [newName, setNewName] = useState("");
+  const [chats, setChats] = useState<ChatItem[]>([]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [model, setModel] = useState("Stillk Copilot");
+  const [models, setModels] = useState<any[]>([]);
+  const [runs, setRuns] = useState<any[]>([]);
+  const [channels, setChannels] = useState<any[]>([]);
+  const [channelKind, setChannelKind] = useState("terminal");
+  const [channelName, setChannelName] = useState("Terminal local");
+  const [channelDetail, setChannelDetail] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function refreshGit() {
+    if (!projectOpen) return;
     try {
-      const data = await api<{ branch: string; files: { path: string; status: string }[] }>("/api/git/status");
+      const data = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
       setBranch(data.branch);
       setGitFiles(data.files || []);
-    } catch {
-      undefined;
+      setRemote(data.remote ?? null);
+      setGitLog(await api("/api/git/log"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function refreshChats() {
+    try {
+      setChats(await api<ChatItem[]>("/api/chats"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function refreshSide() {
+    if (!projectOpen) return;
+    try {
+      const [modelList, runList, channelList] = await Promise.all([
+        api<any[]>("/api/models"),
+        api<any[]>("/api/runs"),
+        api<any[]>("/api/channels"),
+      ]);
+      setModels(modelList);
+      setRuns(runList);
+      setChannels(channelList);
+    } catch (err) {
+      setError((err as Error).message);
     }
   }
 
   useEffect(() => {
-    api<{ path: string }>("/api/workspace")
-      .then((data) => setWorkspace(data.path))
+    refreshChats();
+    api<{ id: string; name: string; path: string; language: string }[]>("/api/projects")
+      .then(setProjects)
       .catch((err: Error) => setError(err.message));
-    refreshGit();
-  }, [view]);
+    if (sessionStorage.getItem("stillk.project") === "1") {
+      api<{ path: string }>("/api/workspace")
+        .then((data) => setWorkspace(data.path))
+        .catch((err: Error) => setError(err.message));
+    }
+  }, []);
 
-  const threads = THREADS.filter((thread) =>
-    `${thread.project} ${thread.title} ${thread.hint}`.toLowerCase().includes(query.toLowerCase()),
+  useEffect(() => {
+    if (!projectOpen) return;
+    refreshGit();
+    refreshSide();
+  }, [projectOpen, view, panelTab]);
+
+  const visibleChats = chats.filter((chat) =>
+    `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
   );
-  const current = THREADS.find((thread) => thread.id === view) ?? THREADS[0];
-  const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || "iris-classifier";
+  const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || "projeto";
   const added = gitFiles.filter((file) => /A|\?\?|added/i.test(file.status)).length;
   const removed = gitFiles.filter((file) => /D|deleted/i.test(file.status)).length;
-  const changed = gitFiles.length;
+  const modeInfo = MODES[mode];
+  const latestRun = runs[0];
+  const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
+  const modelChoices = [
+    "Stillk Copilot",
+    ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
+  ];
+
+  async function openProject(path: string) {
+    try {
+      const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
+      setWorkspace(opened.path);
+      const git = await api<{ branch: string; files: { path: string; status: string }[]; remote?: string | null }>("/api/git/status");
+      setBranch(git.branch);
+      setGitFiles(git.files || []);
+      setRemote(git.remote ?? null);
+      setProjectOpen(true);
+      sessionStorage.setItem("stillk.project", "1");
+      setPicker(false);
+      setPanel(true);
+      setError("");
+      setProjects(await api("/api/projects"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function createProject() {
+    try {
+      const created = await api<{ path: string }>("/api/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: newName, language: "python", template: "classification" }),
+      });
+      await openProject(created.path);
+      setNewName("");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  function chooseMode(next: Mode) {
+    setMode(next);
+    setView("chat");
+    if (next === "project" && !projectOpen) setPicker(true);
+  }
+
+  async function ensureChat() {
+    if (chatId) return chatId;
+    const created = await api<ChatItem>("/api/chats", {
+      method: "POST",
+      body: JSON.stringify({ title: "Novo chat", mode, model }),
+    });
+    setChatId(created.id);
+    await refreshChats();
+    return created.id;
+  }
+
+  async function send(text = draft) {
+    const question = text.trim();
+    if (!question || busy) return;
+    if (!projectOpen) {
+      setPicker(true);
+      setError("Abra um projeto antes de conversar.");
+      return;
+    }
+    setBusy(true);
+    setDraft("");
+    setMessages((prev) => [...prev, { role: "user", text: question }]);
+    try {
+      const id = await ensureChat();
+      const result = await api<{ messages: ChatMessage[] }>(`/api/chats/${id}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ text: question }),
+      });
+      setMessages(result.messages);
+      await refreshChats();
+      if (mode === "training") await refreshSide();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openChat(id: string) {
+    try {
+      const data = await api<{ chat: ChatItem; messages: ChatMessage[] }>(`/api/chats/${id}`);
+      setChatId(id);
+      setMessages(data.messages);
+      setMode(data.chat.mode);
+      setModel(data.chat.model);
+      setView("chat");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function changeModel(next: string) {
+    setModel(next);
+    if (!chatId) return;
+    try {
+      await api(`/api/chats/${chatId}/model`, { method: "POST", body: JSON.stringify({ model: next }) });
+      await refreshChats();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  function startChat() {
+    setChatId(null);
+    setMessages([]);
+    setView("chat");
+    setDraft("");
+  }
 
   return (
-    <div className={`app ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}`}>
+    <div
+      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${projectOpen && panel ? "" : "panel-collapsed"} ${projectOpen ? "" : "no-panel"}`}
+      data-mode={mode}
+    >
       <aside className="sidebar">
         <div className="sidebar-top">
           <div className="brand">
@@ -101,53 +286,45 @@ export default function App() {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" />
         </label>
         <div className="side-actions">
-          <button className="icon-btn" title="Filtrar" onClick={() => setQuery("")}>
-            <ListFilter size={15} />
+          <button className="icon-btn" title="Novo chat" onClick={startChat}>
+            <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title="Projetos" onClick={() => setView("workspace")}>
+          <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}>
             <FolderGit2 size={15} />
           </button>
-          <button className="icon-btn" title="Novo" onClick={() => setView("copilot")}>
-            <SquarePen size={15} />
+          <button className="icon-btn" title="Limpar busca" onClick={() => setQuery("")}>
+            <ListFilter size={15} />
           </button>
         </div>
         <div className="side-scroll">
-          {threads.map((thread) => (
+          {visibleChats.length === 0 ? (
+            <p className="empty-chats">Nenhum chat ainda. O histórico aparece quando a API do cliente gravar uma conversa.</p>
+          ) : null}
+          {visibleChats.map((chat) => (
             <button
-              key={thread.id}
-              className={`thread ${view === thread.id ? "active" : ""}`}
-              onClick={() => setView(thread.id)}
+              key={chat.id}
+              className={`thread mode-${chat.mode} ${chatId === chat.id ? "active" : ""}`}
+              onClick={() => openChat(chat.id)}
             >
               <div className="thread-top">
                 <span className="proj">
-                  <i className="glyph">IR</i>
-                  {thread.project}
+                  <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
+                  {MODES[chat.mode]?.label || chat.mode}
                 </span>
-                <span>agora</span>
+                <span>{chat.model}</span>
               </div>
-              <strong>{thread.title}</strong>
-              <div className="thread-bottom">
-                <span>
-                  <GitBranch size={12} />
-                  {thread.hint}
-                </span>
-                <CircleCheck size={13} className="status-ok" />
-              </div>
+              <strong>{chat.title}</strong>
             </button>
           ))}
-          <button className="section-label" type="button">
-            <span>Settled</span>
-            <span>0</span>
-          </button>
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Workspace" onClick={() => setView("workspace")}>
+          <button className="icon-btn" title="Projeto" onClick={() => chooseMode("project")}>
             <Settings size={15} />
           </button>
-          <button className="icon-btn" title="Git" onClick={() => setPanel(true)}>
+          <button className="icon-btn" title="Git" onClick={() => { setPanel(true); setPanelTab("git"); }}>
             <GitBranch size={15} />
           </button>
-          <button className="icon-btn" title="Experimentos" onClick={() => setView("experiments")}>
+          <button className="icon-btn" title="Métricas" onClick={() => { setPanel(true); setPanelTab("metrics"); }}>
             <ChartNoAxesColumn size={15} />
           </button>
         </div>
@@ -159,23 +336,100 @@ export default function App() {
             <button className="icon-btn" onClick={() => setSidebar((value) => !value)} title="Sidebar">
               <PanelLeft size={15} />
             </button>
-            <span className="proj-ico">IR</span>
-            <span>{projectName}</span>
+            <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
+            <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{current.title}</b>
+            <b>{view === "chat" ? modeInfo.label : view}</b>
           </div>
           <div className="top-actions">
+            {projectOpen ? (
+              <div className="view-switch">
+                {([
+                  ["chat", "Chat"],
+                  ["workspace", "Código"],
+                  ["datasets", "Dados"],
+                  ["experiments", "Treino"],
+                  ["registry", "Modelos"],
+                  ["pipelines", "Deploy"],
+                ] as [View, string][]).map(([id, label]) => (
+                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => setView(id)}>{label}</button>
+                ))}
+              </div>
+            ) : null}
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
-            <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
-              <PanelRight size={15} />
-            </button>
+            {projectOpen ? (
+              <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
+                <PanelRight size={15} />
+              </button>
+            ) : null}
           </div>
         </header>
         {error ? <div className="banner">{error}</div> : null}
         <div className="canvas">
-          {view === "copilot" ? <CopilotView onError={setError} /> : null}
+          {view === "chat" ? (
+            <div className="chat-stage">
+              <div className="chat-scroll">
+                <div className="chat">
+                  {messages.length === 0 ? (
+                    <div className="home">
+                      <img src="/mark.svg" alt="" />
+                      <h1>O que vamos abrir?</h1>
+                      <p>Escolha um modo. A cor e as sugestões do chat mudam com a seleção.</p>
+                      <div className="mode-grid">
+                        {(Object.keys(MODES) as Mode[]).map((id) => (
+                          <button key={id} className={`mode-card ${id} ${mode === id ? "on" : ""}`} onClick={() => chooseMode(id)}>
+                            <strong>{MODES[id].label}</strong>
+                            <span>{MODES[id].hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <div className="suggests">
+                        {modeInfo.suggestions.map((item) => (
+                          <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="work">{modeInfo.label} · {model}</div>
+                      {messages.map((message, idx) =>
+                        message.role === "user" ? (
+                          <div key={message.id || idx} className="bubble-user">{message.text}</div>
+                        ) : (
+                          <div key={message.id || idx} className="assistant">{message.text}</div>
+                        ),
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="composer-dock">
+                <div className="composer">
+                  <textarea
+                    value={draft}
+                    placeholder={modeInfo.placeholder}
+                    rows={2}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+                  />
+                  <div className="composer-bar">
+                    <div className="composer-left">
+                      <button className="icon-btn" title="Abrir projeto" onClick={() => setPicker(true)}><Paperclip size={15} /></button>
+                    </div>
+                    <div className="composer-right">
+                      <select className="model-select" value={model} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
+                        {modelChoices.map((item) => <option key={item}>{item}</option>)}
+                      </select>
+                      <button className="icon-btn" title="Voz" type="button"><Mic size={15} /></button>
+                      <button className={`send ${draft.trim() ? "ready" : ""}`} onClick={() => send()}><ArrowUp size={15} /></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {view === "workspace" ? <WorkspaceView onError={setError} onGit={refreshGit} /> : null}
           {view === "datasets" ? <DatasetView onError={setError} /> : null}
           {view === "experiments" ? <ExperimentView onError={setError} /> : null}
@@ -185,75 +439,193 @@ export default function App() {
         {terminal ? <TerminalPane /> : null}
       </main>
 
-      {panel ? (
+      {projectOpen && panel ? (
         <aside className="panel">
-          <div className="panel-card">
-            <button className="panel-row" onClick={() => setView("workspace")}>
-              <span className="label">
-                <span className="proj-ico">IR</span>
-                {projectName}
-              </span>
-              <FolderGit2 size={14} />
-            </button>
-            <button className="panel-row" onClick={() => setView("workspace")}>
-              <span className="label">Open in editor</span>
-              <span className="muted">train.py</span>
-            </button>
-            <button className="panel-row" onClick={() => setView("pipelines")}>
-              <span className="label">
-                <Plus size={14} />
-                Add project script
-              </span>
-            </button>
+          <div className="panel-tabs">
+            {([
+              ["git", "Git"],
+              ["metrics", "Métricas"],
+              ["model", "Modelo"],
+              ["channels", "Canais"],
+            ] as [PanelTab, string][]).map(([id, label]) => (
+              <button key={id} className={panelTab === id ? "on" : ""} onClick={() => setPanelTab(id)}>{label}</button>
+            ))}
           </div>
-          <div className="panel-card">
-            <div className="panel-row">
-              <span className="label">
-                <GitBranch size={13} /> {branch}
-              </span>
-              <ChevronDown size={14} />
-            </div>
-            <button className="panel-row" onClick={() => setCommitOpen((value) => !value)}>
-              <span className="label">Commit, push & PR</span>
-              {commitOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </button>
-            {commitOpen ? (
+          {panelTab === "git" ? (
+            <>
+              <div className="panel-card">
+                <button className="panel-row" onClick={() => setView("workspace")}>
+                  <span className="label">{projectName}</span>
+                  <FolderGit2 size={14} />
+                </button>
+                <button className="panel-row" onClick={() => setView("workspace")}>
+                  <span className="label">Abrir no editor</span>
+                  <span className="muted">train.py</span>
+                </button>
+                <button className="panel-row" onClick={() => setView("pipelines")}>
+                  <span className="label"><Plus size={14} /> Pipelines</span>
+                </button>
+              </div>
+              <div className="panel-card">
+                <div className="panel-row">
+                  <span className="label"><GitBranch size={13} /> {branch}</span>
+                </div>
+                <div className="panel-form">
+                  <input value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
+                  <button
+                    className="solid"
+                    onClick={async () => {
+                      try {
+                        await api("/api/git/commit", { method: "POST", body: JSON.stringify({ message: commitMsg }) });
+                        await refreshGit();
+                      } catch (err) {
+                        setError((err as Error).message);
+                      }
+                    }}
+                  >
+                    Commit
+                  </button>
+                  <button
+                    className="ghost"
+                    onClick={async () => {
+                      try {
+                        await api("/api/git/push", { method: "POST" });
+                        await refreshGit();
+                      } catch (err) {
+                        setError((err as Error).message);
+                      }
+                    }}
+                  >
+                    Push
+                  </button>
+                  <p className="muted">{remote ? remote : "Sem remote. O commit fica neste repositório."}</p>
+                </div>
+                <div className="panel-row">
+                  <span className="label">Changes</span>
+                  <span><span className="plus">+{added || gitFiles.length}</span> <span className="minus">-{removed}</span></span>
+                </div>
+                <div className="change-list">
+                  {gitFiles.length === 0 ? <div className="change-item">árvore limpa</div> : null}
+                  {gitFiles.map((file) => (
+                    <div key={file.path} className="change-item">
+                      <span>{file.path}</span>
+                      <span>{file.status}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="change-list">
+                  {gitLog.slice(0, 6).map((item) => (
+                    <div key={item.hash} className="change-item">
+                      <span>{item.subject}</span>
+                      <span>{item.hash}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : null}
+          {panelTab === "metrics" ? (
+            <div className="panel-card">
+              <div className="panel-row"><span className="label">Último run</span><span>{latestRun?.name || "—"}</span></div>
+              <div className="panel-row"><span className="label">Accuracy</span><span>{latestAccuracy != null ? Number(latestAccuracy).toFixed(3) : "—"}</span></div>
+              <div className="panel-row"><span className="label">Runs</span><span>{runs.length}</span></div>
               <div className="panel-form">
-                <input value={commitMsg} onChange={(e) => setCommitMsg(e.target.value)} />
+                <button className="solid" onClick={() => setView("experiments")}>Abrir métricas</button>
                 <button
-                  className="solid"
+                  className="ghost"
                   onClick={async () => {
                     try {
-                      await api("/api/git/commit", { method: "POST", body: JSON.stringify({ message: commitMsg }) });
-                      await refreshGit();
+                      await api("/api/train/sample", { method: "POST" });
+                      await refreshSide();
                     } catch (err) {
                       setError((err as Error).message);
                     }
                   }}
                 >
-                  Commit
+                  Treinar amostra
                 </button>
               </div>
-            ) : null}
-            <button className="panel-row" onClick={() => setChangesOpen((value) => !value)}>
-              <span className="label" title={`Changes vs ${branch}`}>Changes</span>
-              <span>
-                <span className="plus">+{added || changed}</span> <span className="minus">-{removed}</span>
-              </span>
-            </button>
-            {changesOpen ? (
+            </div>
+          ) : null}
+          {panelTab === "model" ? (
+            <div className="panel-card">
+              <div className="panel-form">
+                <label className="muted">Modelo do chat</label>
+                <select value={model} onChange={(e) => changeModel(e.target.value)}>
+                  {modelChoices.map((item) => <option key={item}>{item}</option>)}
+                </select>
+                <p className="muted">A troca vale para as próximas mensagens deste chat.</p>
+                <button className="ghost" onClick={() => setView("registry")}>Abrir registry</button>
+              </div>
+            </div>
+          ) : null}
+          {panelTab === "channels" ? (
+            <div className="panel-card">
+              <div className="panel-form">
+                <select value={channelKind} onChange={(e) => setChannelKind(e.target.value)}>
+                  <option value="terminal">Terminal</option>
+                  <option value="sql">PostgreSQL / MySQL</option>
+                  <option value="inference">Inferência</option>
+                </select>
+                <input value={channelName} onChange={(e) => setChannelName(e.target.value)} placeholder="Nome do canal" />
+                <input value={channelDetail} onChange={(e) => setChannelDetail(e.target.value)} placeholder="URL ou detalhe" />
+                <button
+                  className="solid"
+                  onClick={async () => {
+                    try {
+                      if (channelKind === "sql" && channelDetail) {
+                        await api("/api/sql/connections", {
+                          method: "POST",
+                          body: JSON.stringify({ name: channelName, engine: channelDetail.startsWith("mysql") ? "mysql" : "postgres", url: channelDetail }),
+                        });
+                      }
+                      await api("/api/channels", {
+                        method: "POST",
+                        body: JSON.stringify({ kind: channelKind, name: channelName, detail: channelDetail }),
+                      });
+                      if (channelKind === "terminal") setTerminal(true);
+                      if (channelKind === "inference") setView("pipelines");
+                      await refreshSide();
+                    } catch (err) {
+                      setError((err as Error).message);
+                    }
+                  }}
+                >
+                  Conectar canal
+                </button>
+              </div>
               <div className="change-list">
-                {gitFiles.length === 0 ? <div className="change-item">árvore limpa</div> : null}
-                {gitFiles.map((file) => (
-                  <div key={file.path} className="change-item">
-                    <span>{file.path}</span>
-                    <span>{file.status}</span>
+                {channels.length === 0 ? <div className="change-item">nenhum canal conectado</div> : null}
+                {channels.map((channel) => (
+                  <div key={channel.id} className="change-item">
+                    <span>{channel.name}</span>
+                    <span>{channel.status}</span>
                   </div>
                 ))}
               </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </aside>
+      ) : null}
+
+      {picker ? (
+        <div className="modal-back" onClick={() => setPicker(false)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <h2>Abrir projeto</h2>
+            <div className="project-list">
+              {projects.filter((project, index, list) => list.findIndex((item) => item.name === project.name && item.language === project.language) === index).map((project) => (
+                <button key={project.id} className="panel-row" onClick={() => openProject(project.path)}>
+                  <span className="label">{project.name}</span>
+                  <span className="muted">{project.language}</span>
+                </button>
+              ))}
+            </div>
+            <input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} placeholder="Caminho da pasta ou repositório" />
+            <button className="solid" onClick={() => openProject(projectPath)}>Abrir caminho</button>
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nome de um projeto novo" />
+            <button className="ghost" onClick={() => createProject()}>Criar projeto</button>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -661,91 +1033,6 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
         </article>
       </div>
     </section>
-  );
-}
-
-function CopilotView({ onError }: { onError: (value: string) => void }) {
-  const [report, setReport] = useState<any>(null);
-  const [question, setQuestion] = useState("");
-  const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([
-    { role: "assistant", text: "Posso analisar o projeto, explicar algoritmos, procurar data leakage e sugerir um pipeline." },
-  ]);
-  const end = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages, report]);
-
-  async function analyze() {
-    try {
-      const next = await api<any>("/api/copilot/analyze", { method: "POST" });
-      setReport(next);
-      setMessages((prev) => [...prev, { role: "assistant", text: next.summary }]);
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  async function send() {
-    const text = question.trim();
-    if (!text) return;
-    setQuestion("");
-    setMessages((prev) => [...prev, { role: "user", text }]);
-    try {
-      const result = await api<{ answer: string }>("/api/copilot/ask", { method: "POST", body: JSON.stringify({ question: text }) });
-      setMessages((prev) => [...prev, { role: "assistant", text: result.answer }]);
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  return (
-    <div className="chat-stage">
-      <div className="chat-scroll">
-        <div className="chat">
-          <div className="work">Stillk Copilot · análise local do projeto</div>
-          {messages.map((message, idx) =>
-            message.role === "user" ? (
-              <div key={idx} className="bubble-user">{message.text}</div>
-            ) : (
-              <div key={idx} className="assistant">{message.text}</div>
-            ),
-          )}
-          {report ? (
-            <div className="assistant">
-              {report.findings.map((finding: any, idx: number) => (
-                <div key={idx} className={`finding ${finding.severity}`}>
-                  <strong>{finding.title}</strong>
-                  <p>{finding.detail}</p>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          <div ref={end} />
-        </div>
-      </div>
-      <div className="composer-dock">
-        <div className="composer">
-          <textarea
-            value={question}
-            placeholder="Ask anything. @ files, $ skills, / commands"
-            rows={2}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-          />
-          <div className="composer-bar">
-            <div className="composer-left">
-              <button className="icon-btn" title="Analisar projeto" onClick={() => analyze()}><Paperclip size={15} /></button>
-            </div>
-            <div className="composer-right">
-              <button className="model-pill" type="button">Stillk Copilot</button>
-              <button className="icon-btn" title="Voz" type="button"><Mic size={15} /></button>
-              <button className={`send ${question.trim() ? "ready" : ""}`} onClick={() => send()}><ArrowUp size={15} /></button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
 

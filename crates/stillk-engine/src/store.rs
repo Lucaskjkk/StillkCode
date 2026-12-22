@@ -134,6 +134,33 @@ CREATE TABLE IF NOT EXISTS sql_connections (
   url TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chats (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  model TEXT NOT NULL,
+  project_path TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 "#;
 
 pub struct Store {
@@ -146,6 +173,36 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub language: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: String,
+    pub title: String,
+    pub mode: String,
+    pub model: String,
+    pub project_path: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub id: String,
+    pub chat_id: String,
+    pub role: String,
+    pub text: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub status: String,
+    pub detail: String,
     pub created_at: String,
 }
 
@@ -990,6 +1047,170 @@ impl Store {
             .into_iter()
             .find(|c| c.id == id)
             .ok_or_else(|| EngineError::msg("conexão não encontrada"))
+    }
+
+    pub fn list_chats(&self) -> Result<Vec<Chat>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, mode, model, project_path, created_at, updated_at FROM chats ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Chat {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                mode: row.get(2)?,
+                model: row.get(3)?,
+                project_path: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn create_chat(
+        &self,
+        title: &str,
+        mode: &str,
+        model: &str,
+        project_path: Option<&str>,
+    ) -> Result<Chat> {
+        let chat = Chat {
+            id: new_id(),
+            title: if title.trim().is_empty() {
+                "Novo chat".into()
+            } else {
+                title.trim().to_string()
+            },
+            mode: mode.to_string(),
+            model: model.to_string(),
+            project_path: project_path.map(|value| value.to_string()),
+            created_at: now(),
+            updated_at: now(),
+        };
+        self.conn.execute(
+            "INSERT INTO chats (id, title, mode, model, project_path, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                chat.id,
+                chat.title,
+                chat.mode,
+                chat.model,
+                chat.project_path,
+                chat.created_at,
+                chat.updated_at
+            ],
+        )?;
+        Ok(chat)
+    }
+
+    pub fn get_chat(&self, id: &str) -> Result<Chat> {
+        self.conn
+            .query_row(
+                "SELECT id, title, mode, model, project_path, created_at, updated_at FROM chats WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(Chat {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        mode: row.get(2)?,
+                        model: row.get(3)?,
+                        project_path: row.get(4)?,
+                        created_at: row.get(5)?,
+                        updated_at: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| EngineError::msg("chat não encontrado"))
+    }
+
+    pub fn set_chat_model(&self, id: &str, model: &str) -> Result<Chat> {
+        self.get_chat(id)?;
+        self.conn.execute(
+            "UPDATE chats SET model = ?1, updated_at = ?2 WHERE id = ?3",
+            params![model, now(), id],
+        )?;
+        self.get_chat(id)
+    }
+
+    pub fn list_messages(&self, chat_id: &str) -> Result<Vec<ChatMessage>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, chat_id, role, text, created_at FROM chat_messages WHERE chat_id = ?1 ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map(params![chat_id], |row| {
+            Ok(ChatMessage {
+                id: row.get(0)?,
+                chat_id: row.get(1)?,
+                role: row.get(2)?,
+                text: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn add_message(&self, chat_id: &str, role: &str, text: &str) -> Result<ChatMessage> {
+        self.get_chat(chat_id)?;
+        let message = ChatMessage {
+            id: new_id(),
+            chat_id: chat_id.to_string(),
+            role: role.to_string(),
+            text: text.to_string(),
+            created_at: now(),
+        };
+        self.conn.execute(
+            "INSERT INTO chat_messages (id, chat_id, role, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![message.id, message.chat_id, message.role, message.text, message.created_at],
+        )?;
+        let title = if role == "user" {
+            text.chars().take(48).collect::<String>()
+        } else {
+            self.get_chat(chat_id)?.title
+        };
+        self.conn.execute(
+            "UPDATE chats SET title = CASE WHEN title = 'Novo chat' AND ?1 = 'user' THEN ?2 ELSE title END, updated_at = ?3 WHERE id = ?4",
+            params![role, title, now(), chat_id],
+        )?;
+        Ok(message)
+    }
+
+    pub fn list_channels(&self) -> Result<Vec<Channel>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, status, detail, created_at FROM channels ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Channel {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                name: row.get(2)?,
+                status: row.get(3)?,
+                detail: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn connect_channel(&self, kind: &str, name: &str, detail: &str) -> Result<Channel> {
+        let channel = Channel {
+            id: new_id(),
+            kind: kind.to_string(),
+            name: name.to_string(),
+            status: "connected".into(),
+            detail: detail.to_string(),
+            created_at: now(),
+        };
+        self.conn.execute(
+            "INSERT INTO channels (id, kind, name, status, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                channel.id,
+                channel.kind,
+                channel.name,
+                channel.status,
+                channel.detail,
+                channel.created_at
+            ],
+        )?;
+        Ok(channel)
     }
 }
 
