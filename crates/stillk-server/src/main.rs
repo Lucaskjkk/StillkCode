@@ -179,6 +179,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/drift", get(list_drift))
         .route("/api/copilot/analyze", post(copilot_analyze))
         .route("/api/copilot/ask", post(copilot_ask))
+        .route("/api/chats", get(list_chats).post(create_chat))
+        .route("/api/chats/{id}", get(get_chat))
+        .route("/api/chats/{id}/messages", post(post_chat_message))
+        .route("/api/chats/{id}/model", post(set_chat_model))
+        .route("/api/channels", get(list_channels).post(connect_channel))
+        .route("/api/git/push", post(git_push))
         .route("/api/train/sample", post(train_sample))
         .route("/api/terminal", get(terminal_ws))
         .layer(CorsLayer::permissive())
@@ -304,8 +310,10 @@ async fn open_workspace(
         return Err(EngineError::msg("workspace não encontrado").into());
     }
     let mut guard = state.inner.lock();
+    let path = path.canonicalize().unwrap_or(path);
     projects::open_existing(&guard.store, &path)?;
-    guard.workspace = path.canonicalize().unwrap_or(path);
+    guard.workspace = path;
+    git::init_if_needed(&guard.workspace)?;
     Ok(Json(json!({ "path": guard.workspace.display().to_string() })))
 }
 
@@ -403,6 +411,12 @@ async fn git_commit(State(state): State<AppState>, Json(body): Json<CommitBody>)
     let guard = state.inner.lock();
     git::commit(&guard.workspace, &body.message)?;
     Ok(Json(json!(git::status(&guard.workspace))))
+}
+
+async fn git_push(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let output = git::push(&guard.workspace)?;
+    Ok(Json(json!({ "ok": true, "output": output, "status": git::status(&guard.workspace) })))
 }
 
 async fn venv_info(State(state): State<AppState>) -> Json<Value> {
@@ -892,6 +906,101 @@ struct AskBody {
 async fn copilot_ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(copilot::ask(&guard.workspace, &body.question)?)))
+}
+
+async fn list_chats(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_chats()?)))
+}
+
+#[derive(Deserialize)]
+struct CreateChat {
+    title: Option<String>,
+    mode: Option<String>,
+    model: Option<String>,
+}
+
+async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let chat = guard.store.create_chat(
+        body.title.as_deref().unwrap_or("Novo chat"),
+        body.mode.as_deref().unwrap_or("project"),
+        body.model.as_deref().unwrap_or("Stillk Copilot"),
+        Some(&guard.workspace.display().to_string()),
+    )?;
+    Ok(Json(json!(chat)))
+}
+
+async fn get_chat(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let chat = guard.store.get_chat(&id)?;
+    let messages = guard.store.list_messages(&id)?;
+    Ok(Json(json!({ "chat": chat, "messages": messages })))
+}
+
+#[derive(Deserialize)]
+struct ChatMessageBody {
+    text: String,
+}
+
+async fn post_chat_message(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ChatMessageBody>,
+) -> ApiResult<Value> {
+    let text = body.text.trim().to_string();
+    if text.is_empty() {
+        return Err(EngineError::msg("mensagem vazia").into());
+    }
+    let (workspace, model) = {
+        let guard = state.inner.lock();
+        let chat = guard.store.get_chat(&id)?;
+        guard.store.add_message(&id, "user", &text)?;
+        (guard.workspace.clone(), chat.model)
+    };
+    let prompt = format!("[modelo: {model}] {text}");
+    let answer = copilot::ask(&workspace, &prompt)?.answer;
+    let guard = state.inner.lock();
+    let assistant = guard.store.add_message(&id, "assistant", &answer)?;
+    let chat = guard.store.get_chat(&id)?;
+    let messages = guard.store.list_messages(&id)?;
+    Ok(Json(json!({ "chat": chat, "message": assistant, "messages": messages })))
+}
+
+#[derive(Deserialize)]
+struct ChatModelBody {
+    model: String,
+}
+
+async fn set_chat_model(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ChatModelBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.set_chat_model(&id, &body.model)?)))
+}
+
+async fn list_channels(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_channels()?)))
+}
+
+#[derive(Deserialize)]
+struct ChannelBody {
+    kind: String,
+    name: String,
+    detail: Option<String>,
+}
+
+async fn connect_channel(State(state): State<AppState>, Json(body): Json<ChannelBody>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let channel = guard.store.connect_channel(
+        &body.kind,
+        &body.name,
+        body.detail.as_deref().unwrap_or(""),
+    )?;
+    Ok(Json(json!(channel)))
 }
 
 async fn train_sample(State(state): State<AppState>) -> ApiResult<Value> {

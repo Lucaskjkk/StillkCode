@@ -4,6 +4,7 @@
 /.stillk
 **/.venv
 **/__pycache__
+samples/**/.git
 *.pyc
 .DS_Store
 .env
