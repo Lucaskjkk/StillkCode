@@ -161,6 +161,18 @@ CREATE TABLE IF NOT EXISTS channels (
   detail TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS providers (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  base_url TEXT NOT NULL,
+  api_key TEXT NOT NULL,
+  model TEXT NOT NULL,
+  protocol TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 "#;
 
 pub struct Store {
@@ -204,6 +216,30 @@ pub struct Channel {
     pub status: String,
     pub detail: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provider {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub model: String,
+    pub protocol: String,
+    pub has_key: bool,
+    pub active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderAuth {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub protocol: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1211,6 +1247,110 @@ impl Store {
             ],
         )?;
         Ok(channel)
+    }
+
+    pub fn list_providers(&self) -> Result<Vec<Provider>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, base_url, api_key, model, protocol, active, created_at FROM providers ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let api_key: String = row.get(4)?;
+            Ok(Provider {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                name: row.get(2)?,
+                base_url: row.get(3)?,
+                model: row.get(5)?,
+                protocol: row.get(6)?,
+                has_key: !api_key.is_empty(),
+                active: row.get::<_, i64>(7)? == 1,
+                created_at: row.get(8)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn provider_by_name(&self, name: &str) -> Result<Option<ProviderAuth>> {
+        self.conn
+            .query_row(
+                "SELECT id, kind, name, base_url, api_key, model, protocol FROM providers WHERE name = ?1",
+                params![name],
+                |row| {
+                    Ok(ProviderAuth {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        name: row.get(2)?,
+                        base_url: row.get(3)?,
+                        api_key: row.get(4)?,
+                        model: row.get(5)?,
+                        protocol: row.get(6)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn save_provider(
+        &self,
+        kind: &str,
+        name: &str,
+        base_url: &str,
+        api_key: &str,
+        model: &str,
+        protocol: &str,
+    ) -> Result<Provider> {
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM providers WHERE name = ?1",
+                params![name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = existing.unwrap_or_else(new_id);
+        self.conn.execute("UPDATE providers SET active = 0", [])?;
+        self.conn.execute(
+            "INSERT INTO providers (id, kind, name, base_url, api_key, model, protocol, active, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               kind = excluded.kind,
+               name = excluded.name,
+               base_url = excluded.base_url,
+               api_key = CASE WHEN excluded.api_key = '' THEN providers.api_key ELSE excluded.api_key END,
+               model = excluded.model,
+               protocol = excluded.protocol,
+               active = 1",
+            params![id, kind, name, base_url, api_key, model, protocol, now()],
+        )?;
+        self.list_providers()?
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| EngineError::msg("provider não encontrado"))
+    }
+
+    pub fn activate_provider(&self, id: &str) -> Result<Provider> {
+        self.conn.execute("UPDATE providers SET active = 0", [])?;
+        let changed = self
+            .conn
+            .execute("UPDATE providers SET active = 1 WHERE id = ?1", params![id])?;
+        if changed == 0 {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
+        self.list_providers()?
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| EngineError::msg("provider não encontrado"))
+    }
+
+    pub fn delete_provider(&self, id: &str) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM providers WHERE id = ?1", params![id])?;
+        if changed == 0 {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
+        Ok(())
     }
 }
 

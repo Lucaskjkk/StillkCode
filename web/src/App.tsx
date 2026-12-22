@@ -33,12 +33,22 @@ import {
 } from "recharts";
 import { api, type FileNode, type Table } from "./api";
 
-type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines";
+type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers";
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "git" | "metrics" | "model" | "channels";
 type OpenKind = "file" | "folder" | "repo";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
+type ProviderItem = {
+  id: string;
+  kind: string;
+  name: string;
+  base_url: string;
+  model: string;
+  protocol: string;
+  has_key: boolean;
+  active: boolean;
+};
 
 const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
   project: {
@@ -92,6 +102,7 @@ export default function App() {
   const [channelName, setChannelName] = useState("Terminal local");
   const [channelDetail, setChannelDetail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<ProviderItem[]>([]);
 
   async function refreshGit() {
     if (!projectOpen) return;
@@ -101,6 +112,14 @@ export default function App() {
       setGitFiles(data.files || []);
       setRemote(data.remote ?? null);
       setGitLog(await api("/api/git/log"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function refreshProviders() {
+    try {
+      setProviders(await api<ProviderItem[]>("/api/providers"));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -132,6 +151,7 @@ export default function App() {
 
   useEffect(() => {
     refreshChats();
+    refreshProviders();
     if (sessionStorage.getItem("stillk.project") === "1") {
       api<{ path: string }>("/api/workspace")
         .then((data) => setWorkspace(data.path))
@@ -156,6 +176,7 @@ export default function App() {
   const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
   const modelChoices = [
     "Stillk Copilot",
+    ...providers.map((item) => item.name),
     ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
   ];
 
@@ -323,7 +344,7 @@ export default function App() {
           ))}
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Projeto" onClick={() => chooseMode("project")}>
+          <button className="icon-btn" title="Providers" onClick={() => setView("providers")}>
             <Settings size={15} />
           </button>
           <button className="icon-btn" title="Git" onClick={() => { setPanel(true); setPanelTab("git"); }}>
@@ -344,7 +365,7 @@ export default function App() {
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
             <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{view === "chat" ? modeInfo.label : view}</b>
+            <b>{view === "chat" ? modeInfo.label : view === "providers" ? "Providers" : view}</b>
           </div>
           <div className="top-actions">
             {projectOpen ? (
@@ -361,6 +382,7 @@ export default function App() {
                 ))}
               </div>
             ) : null}
+            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => setView("providers")}>Providers</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
@@ -452,6 +474,17 @@ export default function App() {
           {view === "experiments" ? <ExperimentView onError={setError} /> : null}
           {view === "registry" ? <RegistryView onError={setError} /> : null}
           {view === "pipelines" ? <PipelineView onError={setError} /> : null}
+          {view === "providers" ? (
+            <ProviderView
+              providers={providers}
+              onError={setError}
+              onSaved={async (name) => {
+                await refreshProviders();
+                setModel(name);
+              }}
+              onChanged={refreshProviders}
+            />
+          ) : null}
         </div>
         {terminal ? <TerminalPane /> : null}
       </main>
@@ -636,6 +669,125 @@ export default function App() {
       ) : null}
 
     </div>
+  );
+}
+
+function ProviderView({
+  providers,
+  onError,
+  onSaved,
+  onChanged,
+}: {
+  providers: ProviderItem[];
+  onError: (value: string) => void;
+  onSaved: (name: string) => Promise<void>;
+  onChanged: () => Promise<void>;
+}) {
+  const [catalog, setCatalog] = useState<{ kind: string; name: string; base_url: string; protocol: string; model: string }[]>([]);
+  const [kind, setKind] = useState("opencode");
+  const [name, setName] = useState("OpenCode");
+  const [baseUrl, setBaseUrl] = useState("https://opencode.ai/inference/openai/v1");
+  const [apiKey, setApiKey] = useState("");
+  const [modelName, setModelName] = useState("glm-5.3");
+  const [protocol, setProtocol] = useState("openai");
+
+  useEffect(() => {
+    api<typeof catalog>("/api/providers/catalog")
+      .then(setCatalog)
+      .catch((err: Error) => onError(err.message));
+  }, [onError]);
+
+  function applyKind(next: string) {
+    const item = catalog.find((entry) => entry.kind === next);
+    setKind(next);
+    if (!item) return;
+    setName(item.name);
+    setBaseUrl(item.base_url);
+    setModelName(item.model);
+    setProtocol(item.protocol);
+  }
+
+  async function save() {
+    try {
+      const saved = await api<ProviderItem>("/api/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          kind,
+          name,
+          base_url: baseUrl,
+          api_key: apiKey,
+          model: modelName,
+          protocol,
+        }),
+      });
+      setApiKey("");
+      await onSaved(saved.name);
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function activate(id: string, providerName: string) {
+    try {
+      await api(`/api/providers/${id}/activate`, { method: "POST" });
+      await onSaved(providerName);
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  async function remove(id: string) {
+    try {
+      await api(`/api/providers/${id}/delete`, { method: "POST" });
+      await onChanged();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+
+  return (
+    <section className="page">
+      <h2>Providers de API</h2>
+      <p className="muted">Conecte OpenAI, Anthropic, OpenRouter, Groq, Ollama, OpenCode ou qualquer endpoint compatível.</p>
+      <div className="provider-grid">
+        {(catalog.length ? catalog : [{ kind: "opencode", name: "OpenCode", base_url: "", protocol: "openai", model: "" }]).map((item) => (
+          <button key={item.kind} className={`mode-card ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
+            <strong>{item.name}</strong>
+            <span>{item.kind === "custom" ? "URL e protocolo livres" : item.base_url}</span>
+          </button>
+        ))}
+      </div>
+      <div className="card provider-form">
+        <label>Nome<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <label>URL base<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
+        <label>Modelo<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
+        <label>Protocolo
+          <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
+            <option value="openai">OpenAI compatível</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+        </label>
+        <label>Chave de API<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="fica só no servidor" /></label>
+        <button className="solid" onClick={save}>Conectar provider</button>
+      </div>
+      <div className="card">
+        {providers.length === 0 ? <div className="change-item">nenhum provider conectado</div> : null}
+        {providers.map((provider) => (
+          <div key={provider.id} className="provider-row">
+            <div>
+              <strong>{provider.name}</strong>
+              <div className="muted">{provider.kind} · {provider.model} · {provider.has_key ? "chave salva" : "sem chave"}</div>
+            </div>
+            <div className="row">
+              <button className={`chip ${provider.active ? "on" : ""}`} onClick={() => activate(provider.id, provider.name)}>
+                {provider.active ? "Ativo" : "Usar"}
+              </button>
+              <button className="ghost" onClick={() => remove(provider.id)}>Remover</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

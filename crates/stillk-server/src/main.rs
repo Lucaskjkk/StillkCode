@@ -1,3 +1,4 @@
+mod providers;
 mod terminal;
 
 use std::net::SocketAddr;
@@ -186,6 +187,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/chats/{id}/messages", post(post_chat_message))
         .route("/api/chats/{id}/model", post(set_chat_model))
         .route("/api/channels", get(list_channels).post(connect_channel))
+        .route("/api/providers/catalog", get(provider_catalog))
+        .route("/api/providers", get(list_providers).post(save_provider))
+        .route("/api/providers/{id}/activate", post(activate_provider))
+        .route("/api/providers/{id}/delete", post(delete_provider))
         .route("/api/git/push", post(git_push))
         .route("/api/train/sample", post(train_sample))
         .route("/api/terminal", get(terminal_ws))
@@ -1055,14 +1060,19 @@ async fn post_chat_message(
     if text.is_empty() {
         return Err(EngineError::msg("mensagem vazia").into());
     }
-    let (workspace, model) = {
+    let (workspace, model, provider) = {
         let guard = state.inner.lock();
         let chat = guard.store.get_chat(&id)?;
         guard.store.add_message(&id, "user", &text)?;
-        (guard.workspace.clone(), chat.model)
+        let provider = guard.store.provider_by_name(&chat.model)?;
+        (guard.workspace.clone(), chat.model, provider)
     };
     let prompt = format!("[modelo: {model}] {text}");
-    let answer = copilot::ask(&workspace, &prompt)?.answer;
+    let answer = if let Some(provider) = provider {
+        providers::complete(&provider, &prompt).await?
+    } else {
+        copilot::ask(&workspace, &prompt)?.answer
+    };
     let guard = state.inner.lock();
     let assistant = guard.store.add_message(&id, "assistant", &answer)?;
     let chat = guard.store.get_chat(&id)?;
@@ -1104,6 +1114,65 @@ async fn connect_channel(State(state): State<AppState>, Json(body): Json<Channel
         body.detail.as_deref().unwrap_or(""),
     )?;
     Ok(Json(json!(channel)))
+}
+
+async fn provider_catalog() -> Json<Value> {
+    Json(providers::catalog())
+}
+
+async fn list_providers(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.list_providers()?)))
+}
+
+#[derive(Deserialize)]
+struct ProviderBody {
+    kind: String,
+    name: String,
+    base_url: String,
+    api_key: Option<String>,
+    model: String,
+    protocol: Option<String>,
+}
+
+async fn save_provider(State(state): State<AppState>, Json(body): Json<ProviderBody>) -> ApiResult<Value> {
+    let name = body.name.trim();
+    let base_url = body.base_url.trim();
+    let model = body.model.trim();
+    if name.is_empty() || base_url.is_empty() || model.is_empty() {
+        return Err(EngineError::msg("informe nome, URL e modelo do provider").into());
+    }
+    let protocol = body.protocol.as_deref().unwrap_or("openai").trim();
+    if protocol != "openai" && protocol != "anthropic" {
+        return Err(EngineError::msg("protocolo deve ser openai ou anthropic").into());
+    }
+    let guard = state.inner.lock();
+    let saved = guard.store.save_provider(
+        body.kind.trim(),
+        name,
+        base_url,
+        body.api_key.as_deref().unwrap_or("").trim(),
+        model,
+        protocol,
+    )?;
+    Ok(Json(json!(saved)))
+}
+
+async fn activate_provider(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.activate_provider(&id)?)))
+}
+
+async fn delete_provider(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard.store.delete_provider(&id)?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn train_sample(State(state): State<AppState>) -> ApiResult<Value> {

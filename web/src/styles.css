@@ -538,6 +538,40 @@ button { cursor: pointer; }
   gap: 14px;
 }
 .page h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.page .muted, .provider-row .muted { color: var(--muted-foreground); }
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.provider-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.provider-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+.provider-form input, .provider-form select {
+  height: 34px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: #101218;
+  padding: 0 10px;
+  color: var(--foreground);
+}
+.provider-form .solid { justify-self: start; }
+.provider-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.provider-row:last-child { border-bottom: 0; }
 .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .chip, .ghost, .solid {
   height: 30px;
@@ -700,7 +734,7 @@ pre {
     pointer-events: auto;
   }
   .stage { grid-column: 1; }
-  .grid2, .workspace, .mode-grid { grid-template-columns: 1fr; }
+  .grid2, .workspace, .mode-grid, .provider-grid, .provider-form { grid-template-columns: 1fr; }
   .crumb b { max-width: 42vw; }
   .view-switch { display: none; }
 }
