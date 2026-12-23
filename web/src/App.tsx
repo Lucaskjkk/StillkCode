@@ -85,8 +85,8 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
   const [panel, setPanel] = useState(() => window.innerWidth > 820);
-  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX));
-  const [panelWidth, setPanelWidth] = useState(() => readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX));
+  const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebar(readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX), window.innerWidth > 820 ? PANEL_DEFAULT : 0));
+  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > 820 ? SIDEBAR_DEFAULT : 0));
   const [resizing, setResizing] = useState<"sidebar" | "panel" | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
@@ -579,18 +579,18 @@ function readStoredWidth(key: string, fallback: number, min: number, max: number
 
 function clampSidebar(width: number, otherWidth: number) {
   const overlay = window.innerWidth <= 820;
-  const reserved = window.innerWidth <= 1100 ? 0 : otherWidth;
+  const reserved = overlay ? 0 : otherWidth;
   const cap = overlay ? Math.floor(window.innerWidth * 0.86) : SIDEBAR_MAX;
   const room = Math.max(SIDEBAR_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
   return Math.min(SIDEBAR_MAX, cap, room, Math.max(SIDEBAR_MIN, Math.round(width)));
 }
 
 function clampPanel(width: number, otherWidth: number) {
-  const overlay = window.innerWidth <= 1100;
-  const reserved = overlay ? 0 : otherWidth;
-  const cap = overlay ? Math.floor(window.innerWidth * 0.92) : PANEL_MAX;
-  const room = Math.max(PANEL_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
-  return Math.min(PANEL_MAX, cap, room, Math.max(PANEL_MIN, Math.round(width)));
+  const narrow = window.innerWidth <= 820;
+  const reserved = narrow ? 0 : otherWidth;
+  const center = narrow ? 160 : CENTER_MIN;
+  const room = Math.max(PANEL_MIN, window.innerWidth - reserved - center);
+  return Math.min(PANEL_MAX, room, Math.max(PANEL_MIN, Math.round(width)));
 }
 
 function ResizeHandle({
