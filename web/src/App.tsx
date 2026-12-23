@@ -53,6 +53,19 @@ type ProviderItem = {
 type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
 type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
+const NO_PROVIDER = "Conecte um provedor";
+
+function connectedProvidersOf(providers: ProviderItem[]) {
+  return providers.filter((item) => item.enabled);
+}
+
+function chatAgentLabel(providers: ProviderItem[], model: string) {
+  const connected = connectedProvidersOf(providers);
+  if (connected.length === 0) return NO_PROVIDER;
+  if (connected.some((item) => item.name === model)) return model;
+  return (connected.find((item) => item.active) || connected[0]).name;
+}
+
 const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
   project: {
     label: "Projeto",
@@ -100,7 +113,7 @@ export default function App() {
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState("Stillk Copilot");
+  const [model, setModel] = useState("Conecte um provedor");
   const [models, setModels] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
@@ -156,6 +169,10 @@ export default function App() {
   }
 
   useEffect(() => {
+    setModel((current) => chatAgentLabel(providers, current));
+  }, [providers]);
+
+  useEffect(() => {
     refreshChats();
     refreshProviders();
     if (sessionStorage.getItem("stillk.project") === "1") {
@@ -194,11 +211,10 @@ export default function App() {
   const modeInfo = MODES[mode];
   const latestRun = runs[0];
   const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
-  const modelChoices = [
-    "Stillk Copilot",
-    ...providers.filter((item) => item.enabled).map((item) => item.name),
-    ...models.flatMap((item) => (item.versions || []).map((version: any) => `${item.name} v${version.version}`)),
-  ];
+  const connectedProviders = connectedProvidersOf(providers);
+  const canChat = connectedProviders.length > 0;
+  const modelChoices = canChat ? connectedProviders.map((item) => item.name) : [NO_PROVIDER];
+  const agentLabel = chatAgentLabel(providers, model);
 
   async function markOpened(path: string) {
     setWorkspace(path);
@@ -260,7 +276,7 @@ export default function App() {
     if (chatId) return chatId;
     const created = await api<ChatItem>("/api/chats", {
       method: "POST",
-      body: JSON.stringify({ title: "Novo chat", mode, model }),
+      body: JSON.stringify({ title: "Novo chat", mode, model: agentLabel }),
     });
     setChatId(created.id);
     await refreshChats();
@@ -270,6 +286,12 @@ export default function App() {
   async function send(text = draft) {
     const question = text.trim();
     if (!question || busy) return;
+    if (!canChat) {
+      setView("providers");
+      setError("Conecte um provedor para enviar mensagens.");
+      return;
+    }
+    if (agentLabel !== model) setModel(agentLabel);
     if (!projectOpen) {
       setView("chat");
       setError("Abra um arquivo, uma pasta ou conecte um repositório.");
@@ -308,6 +330,10 @@ export default function App() {
   }
 
   async function changeModel(next: string) {
+    if (!canChat || next === "Conecte um provedor") {
+      setView("providers");
+      return;
+    }
     setModel(next);
     if (!chatId) return;
     try {
@@ -379,7 +405,7 @@ export default function App() {
                   <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
                   {MODES[chat.mode]?.label || chat.mode}
                 </span>
-                <span>{chat.model}</span>
+                <span>{chatAgentLabel(providers, chat.model)}</span>
               </div>
               <strong>{chat.title}</strong>
             </button>
@@ -455,14 +481,14 @@ export default function App() {
                       <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
-                          <button key={item} className="suggest" onClick={() => send(item)}>{item}</button>
+                          <button key={item} className="suggest" disabled={!canChat} onClick={() => send(item)}>{item}</button>
                         ))}
                       </div>
                     </div>
                   ) : (
                     <>
                       <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
-                      <div className="work">{modeInfo.label} · {model}</div>
+                      <div className="work">{modeInfo.label} · {agentLabel}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
                           <div key={message.id || idx} className="bubble-user">{message.text}</div>
@@ -478,7 +504,7 @@ export default function App() {
                 <div className="composer">
                   <textarea
                     value={draft}
-                    placeholder={modeInfo.placeholder}
+                    placeholder={canChat ? modeInfo.placeholder : NO_PROVIDER}
                     rows={2}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
@@ -488,11 +514,17 @@ export default function App() {
                       <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
                     </div>
                     <div className="composer-right">
-                      <select className="model-select" value={model} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
-                        {modelChoices.map((item) => <option key={item}>{item}</option>)}
-                      </select>
+                      {canChat ? (
+                        <select className="model-select" value={agentLabel} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
+                          {modelChoices.map((item) => <option key={item}>{item}</option>)}
+                        </select>
+                      ) : (
+                        <button className="model-select model-connect" type="button" onClick={() => setView("providers")} aria-label="Modelo do chat">
+                          {NO_PROVIDER}
+                        </button>
+                      )}
                       <button className="icon-btn" title="Voz" type="button"><Mic size={15} /></button>
-                      <button className={`send ${draft.trim() ? "ready" : ""}`} onClick={() => send()}><ArrowUp size={15} /></button>
+                      <button className={`send ${canChat && draft.trim() ? "ready" : ""}`} disabled={!canChat} onClick={() => send()}><ArrowUp size={15} /></button>
                     </div>
                   </div>
                 </div>
@@ -540,7 +572,7 @@ export default function App() {
             remote={remote}
             gitFiles={gitFiles}
             channels={channels}
-            model={model}
+            model={agentLabel}
             onTab={(tab) => { setPanelTab(tab); setPanelMenu(false); }}
             onMenu={() => setPanelMenu((value) => !value)}
             onCloseMenu={() => setPanelMenu(false)}

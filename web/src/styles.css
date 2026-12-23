@@ -390,12 +390,24 @@ body.resizing-panels .termhost {
   justify-content: center;
 }
 .send.ready { background: #d5d8de; color: #12141a; }
+.send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .model-select {
   max-width: 180px;
   height: 28px;
   border: 0;
   background: transparent;
   color: #d4d4d4;
+}
+.model-connect {
+  cursor: pointer;
+  padding: 0 4px;
+}
+.suggest:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .home {
   display: flex;
