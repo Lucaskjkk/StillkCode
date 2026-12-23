@@ -13,6 +13,7 @@ pub fn catalog() -> Value {
         { "kind": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "protocol": "openai", "model": "openai/gpt-4.1-mini" },
         { "kind": "groq", "name": "Groq", "base_url": "https://api.groq.com/openai/v1", "protocol": "openai", "model": "llama-3.3-70b-versatile" },
         { "kind": "ollama", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "protocol": "openai", "model": "llama3.2" },
+        { "kind": "gemini", "name": "Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "protocol": "openai", "model": "gemini-2.5-flash" },
         { "kind": "custom", "name": "Personalizado", "base_url": "", "protocol": "openai", "model": "" }
     ])
 }
@@ -58,7 +59,14 @@ pub async fn check(provider: &ProviderAuth) -> Result<String> {
     }
 }
 
-pub async fn complete(provider: &ProviderAuth, prompt: &str) -> Result<String> {
+pub struct Completion {
+    pub text: String,
+    pub tokens: i64,
+    pub limit: Option<i64>,
+    pub remaining: Option<i64>,
+}
+
+pub async fn complete(provider: &ProviderAuth, prompt: &str) -> Result<Completion> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()
@@ -70,11 +78,37 @@ pub async fn complete(provider: &ProviderAuth, prompt: &str) -> Result<String> {
     }
 }
 
+pub async fn remote_usage(provider: &ProviderAuth) -> Option<(i64, i64)> {
+    if provider.kind != "openrouter" || provider.api_key.is_empty() {
+        return None;
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .ok()?;
+    let response = client
+        .get("https://openrouter.ai/api/v1/key")
+        .bearer_auth(&provider.api_key)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body: Value = response.json().await.ok()?;
+    let usage = body.pointer("/data/usage").and_then(Value::as_f64)?;
+    let limit = body.pointer("/data/limit").and_then(Value::as_f64)?;
+    if limit <= 0.0 {
+        return None;
+    }
+    Some(((usage * 1000.0).round() as i64, (limit * 1000.0).round() as i64))
+}
+
 async fn complete_openai(
     client: &reqwest::Client,
     provider: &ProviderAuth,
     prompt: &str,
-) -> Result<String> {
+) -> Result<Completion> {
     let url = join_endpoint(&provider.base_url, "chat/completions");
     let mut request = client.post(&url).json(&json!({
         "model": provider.model,
@@ -88,6 +122,7 @@ async fn complete_openai(
         .await
         .map_err(|_| EngineError::msg(format!("falha ao chamar {}", provider.name)))?;
     let status = response.status();
+    let (limit, remaining) = token_quota(response.headers());
     let body: Value = response
         .json()
         .await
@@ -95,16 +130,26 @@ async fn complete_openai(
     if !status.is_success() {
         return Err(EngineError::msg(provider_error(&provider.name, status.as_u16(), &body)));
     }
-    body.pointer("/choices/0/message/content")
+    let text = body
+        .pointer("/choices/0/message/content")
         .and_then(text_content)
-        .ok_or_else(|| EngineError::msg(format!("{} não devolveu texto", provider.name)))
+        .ok_or_else(|| EngineError::msg(format!("{} não devolveu texto", provider.name)))?;
+    Ok(Completion {
+        text,
+        tokens: body
+            .pointer("/usage/total_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        limit,
+        remaining,
+    })
 }
 
 async fn complete_anthropic(
     client: &reqwest::Client,
     provider: &ProviderAuth,
     prompt: &str,
-) -> Result<String> {
+) -> Result<Completion> {
     let url = join_endpoint(&provider.base_url, "v1/messages");
     let mut request = client
         .post(&url)
@@ -122,6 +167,7 @@ async fn complete_anthropic(
         .await
         .map_err(|_| EngineError::msg(format!("falha ao chamar {}", provider.name)))?;
     let status = response.status();
+    let (limit, remaining) = token_quota(response.headers());
     let body: Value = response
         .json()
         .await
@@ -129,10 +175,32 @@ async fn complete_anthropic(
     if !status.is_success() {
         return Err(EngineError::msg(provider_error(&provider.name, status.as_u16(), &body)));
     }
-    body.pointer("/content/0/text")
+    let text = body
+        .pointer("/content/0/text")
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
-        .ok_or_else(|| EngineError::msg(format!("{} não devolveu texto", provider.name)))
+        .ok_or_else(|| EngineError::msg(format!("{} não devolveu texto", provider.name)))?;
+    let input = body.pointer("/usage/input_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let output = body.pointer("/usage/output_tokens").and_then(Value::as_i64).unwrap_or(0);
+    Ok(Completion {
+        text,
+        tokens: input + output,
+        limit,
+        remaining,
+    })
+}
+
+fn token_quota(headers: &reqwest::header::HeaderMap) -> (Option<i64>, Option<i64>) {
+    let read = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<i64>().ok())
+    };
+    (
+        read("x-ratelimit-limit-tokens").or_else(|| read("anthropic-ratelimit-tokens-limit")),
+        read("x-ratelimit-remaining-tokens").or_else(|| read("anthropic-ratelimit-tokens-remaining")),
+    )
 }
 
 fn join_endpoint(base: &str, suffix: &str) -> String {

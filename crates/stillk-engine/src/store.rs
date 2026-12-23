@@ -415,6 +415,12 @@ impl Store {
             "ALTER TABLE providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE providers ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_limit INTEGER", []);
+        let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_remaining INTEGER", []);
         Ok(Self { conn })
     }
 
@@ -1423,6 +1429,88 @@ impl Store {
                 },
             )
             .map_err(|_| EngineError::msg("provider não encontrado"))
+    }
+
+    pub fn record_provider_usage(
+        &self,
+        id: &str,
+        tokens: i64,
+        limit: Option<i64>,
+        remaining: Option<i64>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE providers SET
+               tokens_used = tokens_used + ?1,
+               usage_limit = COALESCE(?2, usage_limit),
+               usage_remaining = COALESCE(?3, usage_remaining)
+             WHERE id = ?4",
+            params![tokens.max(0), limit, remaining, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_provider_usage(&self) -> Result<Vec<(Provider, i64, Option<i64>, Option<i64>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, base_url, api_key, model, protocol, active, enabled, created_at,
+                    tokens_used, usage_limit, usage_remaining
+             FROM providers WHERE enabled = 1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let api_key: String = row.get(4)?;
+            Ok((
+                Provider {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    name: row.get(2)?,
+                    base_url: row.get(3)?,
+                    model: row.get(5)?,
+                    protocol: row.get(6)?,
+                    has_key: !api_key.is_empty(),
+                    active: row.get::<_, i64>(7)? == 1,
+                    enabled: row.get::<_, i64>(8)? == 1,
+                    created_at: row.get(9)?,
+                },
+                row.get::<_, i64>(10).unwrap_or(0),
+                row.get::<_, Option<i64>>(11)?,
+                row.get::<_, Option<i64>>(12)?,
+            ))
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn enabled_provider_auth(&self) -> Result<Vec<ProviderAuth>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, base_url, api_key, model, protocol FROM providers WHERE enabled = 1",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ProviderAuth {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                name: row.get(2)?,
+                base_url: row.get(3)?,
+                api_key: row.get(4)?,
+                model: row.get(5)?,
+                protocol: row.get(6)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
+    }
+
+    pub fn list_repo_host_auth(&self) -> Result<Vec<RepoHostAuth>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, name, base_url, token, account FROM repo_hosts ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RepoHostAuth {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                name: row.get(2)?,
+                base_url: row.get(3)?,
+                token: row.get(4)?,
+                account: row.get(5)?,
+            })
+        })?;
+        Ok(rows.filter_map(|row| row.ok()).collect())
     }
 
     pub fn list_repo_hosts(&self) -> Result<Vec<RepoHost>> {

@@ -19,7 +19,13 @@ export function ProviderLogo({ kind }: { kind: string }) {
     case "anthropic":
       return (
         <Mark bg="#d97757">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.4 5h2.3L20 19h-2.5l-.9-2.4h-4.3L11.4 19H9l4.4-14Zm.3 9.4h2.3l-1.1-3.2-1.2 3.2ZM6.2 5h2.3L4.8 19H2.5L6.2 5Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 3.2 13.3 8l4.7-2.4-2.4 4.7 4.8 1.3-4.8 1.3 2.4 4.7L13.3 16 12 20.8 10.7 16 6 17.6l2.4-4.7L3.6 11.6l4.8-1.3L6 5.6 10.7 8 12 3.2Z"/></svg>
+        </Mark>
+      );
+    case "gemini":
+      return (
+        <Mark bg="#1a73e8">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 2.4c.4 4.2 2.8 6.6 7 7-4.2.4-6.6 2.8-7 7-.4-4.2-2.8-6.6-7-7 4.2-.4 6.6-2.8 7-7Z"/></svg>
         </Mark>
       );
     case "grok":
