@@ -272,6 +272,11 @@ export default function App() {
     setRepoPopup(false);
   }
 
+  function showView(next: View) {
+    setView(next);
+    setPanel(false);
+  }
+
   async function ensureChat() {
     if (chatId) return chatId;
     const created = await api<ChatItem>("/api/chats", {
@@ -287,7 +292,7 @@ export default function App() {
     const question = text.trim();
     if (!question || busy) return;
     if (!canChat) {
-      setView("providers");
+      showView("providers");
       setError("Conecte um provedor para enviar mensagens.");
       return;
     }
@@ -323,7 +328,7 @@ export default function App() {
       setMessages(data.messages);
       setMode(data.chat.mode);
       setModel(data.chat.model);
-      setView("chat");
+      showView("chat");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -331,7 +336,7 @@ export default function App() {
 
   async function changeModel(next: string) {
     if (!canChat || next === "Conecte um provedor") {
-      setView("providers");
+      showView("providers");
       return;
     }
     setModel(next);
@@ -347,7 +352,7 @@ export default function App() {
   function startChat() {
     setChatId(null);
     setMessages([]);
-    setView("chat");
+    showView("chat");
     setDraft("");
   }
 
@@ -412,7 +417,7 @@ export default function App() {
           ))}
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Providers" onClick={() => setView("providers")}>
+          <button className="icon-btn" title="Providers" onClick={() => showView("providers")}>
             <Settings size={15} />
           </button>
           <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
@@ -446,11 +451,11 @@ export default function App() {
                   ["registry", "Modelos"],
                   ["pipelines", "Deploy"],
                 ] as [View, string][]).map(([id, label]) => (
-                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => setView(id)}>{label}</button>
+                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
                 ))}
               </div>
             ) : null}
-            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => setView("providers")}>Providers</button>
+            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>Providers</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
@@ -519,7 +524,7 @@ export default function App() {
                           {modelChoices.map((item) => <option key={item}>{item}</option>)}
                         </select>
                       ) : (
-                        <button className="model-select model-connect" type="button" onClick={() => setView("providers")} aria-label="Modelo do chat">
+                        <button className="model-select model-connect" type="button" onClick={() => showView("providers")} aria-label="Modelo do chat">
                           {NO_PROVIDER}
                         </button>
                       )}
@@ -577,7 +582,7 @@ export default function App() {
             onMenu={() => setPanelMenu((value) => !value)}
             onCloseMenu={() => setPanelMenu(false)}
             onMinimize={() => setPanel(false)}
-            onOpenFile={(path) => { setOpenedFile(path); setView("workspace"); }}
+            onOpenFile={(path) => { setOpenedFile(path); showView("workspace"); }}
             onError={setError}
           />
         </aside>
