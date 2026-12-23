@@ -41,7 +41,9 @@ button { cursor: pointer; }
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--panel-width);
   height: 100%;
   background: var(--background);
+  transition: grid-template-columns 180ms ease;
 }
+.app.resizing { transition: none; }
 .app.sidebar-collapsed { grid-template-columns: 0 minmax(0, 1fr) var(--panel-width); }
 .app.panel-collapsed { grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 0; }
 .app.sidebar-collapsed.panel-collapsed { grid-template-columns: 0 minmax(0, 1fr) 0; }
@@ -53,12 +55,12 @@ button { cursor: pointer; }
 .panel { grid-column: 3; }
 .app.sidebar-collapsed .sidebar,
 .app.panel-collapsed .panel {
-  visibility: hidden;
   overflow: hidden;
   pointer-events: none;
-  border: 0;
-  padding: 0;
+  opacity: 0;
 }
+.app.sidebar-collapsed .sidebar { transform: translateX(-10px); }
+.app.panel-collapsed .panel { transform: translateX(10px); }
 
 .sidebar {
   position: relative;
@@ -67,6 +69,7 @@ button { cursor: pointer; }
   min-width: 0;
   background: var(--background);
   border-right: 1px solid var(--border);
+  transition: opacity 160ms ease, transform 180ms ease;
 }
 .resize-handle {
   position: absolute;
@@ -497,13 +500,15 @@ body.resizing-panels .termhost {
 .panel {
   grid-column: 3;
   position: relative;
-  width: var(--panel-width);
+  width: 100%;
+  min-width: 0;
   background: var(--background);
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--border);
   overflow: hidden;
+  transition: opacity 160ms ease, transform 180ms ease;
 }
 .right-panel {
   position: relative;
@@ -856,25 +861,31 @@ pre {
     grid-template-columns: minmax(0, 1fr) var(--panel-width);
   }
   .app.panel-collapsed, .app.sidebar-collapsed.panel-collapsed {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 0;
   }
-  .panel { grid-column: 2; }
-  .app.panel-collapsed .panel { grid-column: 1; }
+    .panel { grid-column: 2; width: 100%; }
   .sidebar {
-    display: none;
+    display: flex;
     position: fixed;
-    inset: 0 auto 0 0;
+    inset: var(--topbar) auto 0 0;
     width: min(86vw, var(--sidebar-width));
     z-index: 20;
     box-shadow: 16px 0 40px rgb(0 0 0 / 45%);
+    transform: translateX(-12px);
+    opacity: 0;
+    pointer-events: none;
   }
   .app:not(.sidebar-collapsed) .sidebar {
-    display: flex;
-    visibility: visible;
+    transform: none;
+    opacity: 1;
     pointer-events: auto;
   }
+  .app.sidebar-collapsed .sidebar { transform: translateX(-12px); }
   .stage { grid-column: 1; }
   .grid2, .workspace, .mode-grid, .providers-layout, .repo-hosts { grid-template-columns: 1fr; }
   .crumb b { max-width: 42vw; }
   .view-switch { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app, .sidebar, .panel { transition: none; }
 }
