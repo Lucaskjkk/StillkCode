@@ -193,14 +193,17 @@ export default function App() {
     localStorage.setItem("stillk.panelWidth", String(panelWidth));
   }, [sidebarWidth, panelWidth]);
 
+  const panelAllowed = view === "chat" && mode === "project";
+  const panelOpen = panel && panelAllowed;
+
   useEffect(() => {
     const onWindowResize = () => {
-      setSidebarWidth((width) => clampSidebar(width, panel ? panelWidth : 0));
+      setSidebarWidth((width) => clampSidebar(width, panelOpen ? panelWidth : 0));
       setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
     };
     window.addEventListener("resize", onWindowResize);
     return () => window.removeEventListener("resize", onWindowResize);
-  }, [panel, sidebar, panelWidth, sidebarWidth]);
+  }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
 
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
@@ -272,6 +275,11 @@ export default function App() {
     setRepoPopup(false);
   }
 
+  function showView(next: View) {
+    setView(next);
+    setPanel(false);
+  }
+
   async function ensureChat() {
     if (chatId) return chatId;
     const created = await api<ChatItem>("/api/chats", {
@@ -287,7 +295,7 @@ export default function App() {
     const question = text.trim();
     if (!question || busy) return;
     if (!canChat) {
-      setView("providers");
+      showView("providers");
       setError("Conecte um provedor para enviar mensagens.");
       return;
     }
@@ -323,7 +331,7 @@ export default function App() {
       setMessages(data.messages);
       setMode(data.chat.mode);
       setModel(data.chat.model);
-      setView("chat");
+      showView("chat");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -331,7 +339,7 @@ export default function App() {
 
   async function changeModel(next: string) {
     if (!canChat || next === "Conecte um provedor") {
-      setView("providers");
+      showView("providers");
       return;
     }
     setModel(next);
@@ -347,13 +355,13 @@ export default function App() {
   function startChat() {
     setChatId(null);
     setMessages([]);
-    setView("chat");
+    showView("chat");
     setDraft("");
   }
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
+      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
       data-mode={mode}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
@@ -364,7 +372,7 @@ export default function App() {
             width={sidebarWidth}
             min={SIDEBAR_MIN}
             max={SIDEBAR_MAX}
-            onResize={(width) => setSidebarWidth(clampSidebar(width, panel ? panelWidth : 0))}
+            onResize={(width) => setSidebarWidth(clampSidebar(width, panelOpen ? panelWidth : 0))}
             onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
             onDrag={(active) => setResizing(active ? "sidebar" : null)}
           />
@@ -412,15 +420,19 @@ export default function App() {
           ))}
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Providers" onClick={() => setView("providers")}>
+          <button className="icon-btn" title="Providers" onClick={() => showView("providers")}>
             <Settings size={15} />
           </button>
-          <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
-            <GitBranch size={15} />
-          </button>
-          <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
-            <ChartNoAxesColumn size={15} />
-          </button>
+          {panelAllowed ? (
+            <>
+              <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
+                <GitBranch size={15} />
+              </button>
+              <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
+                <ChartNoAxesColumn size={15} />
+              </button>
+            </>
+          ) : null}
         </div>
       </aside>
 
@@ -446,17 +458,19 @@ export default function App() {
                   ["registry", "Modelos"],
                   ["pipelines", "Deploy"],
                 ] as [View, string][]).map(([id, label]) => (
-                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => setView(id)}>{label}</button>
+                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
                 ))}
               </div>
             ) : null}
-            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => setView("providers")}>Providers</button>
+            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>Providers</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
-            <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
-              <PanelRight size={15} />
-            </button>
+            {panelAllowed ? (
+              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
+                <PanelRight size={15} />
+              </button>
+            ) : null}
           </div>
         </header>
         {error ? <div className="banner">{error}</div> : null}
@@ -519,7 +533,7 @@ export default function App() {
                           {modelChoices.map((item) => <option key={item}>{item}</option>)}
                         </select>
                       ) : (
-                        <button className="model-select model-connect" type="button" onClick={() => setView("providers")} aria-label="Modelo do chat">
+                        <button className="model-select model-connect" type="button" onClick={() => showView("providers")} aria-label="Modelo do chat">
                           {NO_PROVIDER}
                         </button>
                       )}
@@ -552,7 +566,7 @@ export default function App() {
       </main>
 
       <aside className="panel">
-        {panel ? (
+        {panelOpen ? (
           <ResizeHandle
             side="panel"
             width={panelWidth}
@@ -577,7 +591,7 @@ export default function App() {
             onMenu={() => setPanelMenu((value) => !value)}
             onCloseMenu={() => setPanelMenu(false)}
             onMinimize={() => setPanel(false)}
-            onOpenFile={(path) => { setOpenedFile(path); setView("workspace"); }}
+            onOpenFile={(path) => { setOpenedFile(path); showView("workspace"); }}
             onError={setError}
           />
         </aside>
