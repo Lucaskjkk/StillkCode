@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/stillk-engine", "crates/stillk-server"]
+members = ["crates/stillk-engine", "crates/stillk-server", "src-tauri"]
 resolver = "2"
 
 [workspace.package]

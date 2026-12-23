@@ -1,6 +1,6 @@
 # StillkCode
 
-ADE open source para machine learning. O motor do sistema é Rust; a interface é TypeScript.
+ADE open source para machine learning. O motor do sistema é Rust; a interface é TypeScript. O produto instalável é um app desktop.
 
 StillkCode é um projeto independente. A ideia de ADE — um servidor dono do workspace, com clientes que controlam arquivos, terminal e Git — segue o modelo publicado pelo [T3 Code](https://github.com/pingdotgg/t3code). Este repositório não é afiliado nem endossado por T3 Tools, Inc. Veja [NOTICE.md](./NOTICE.md).
 
@@ -13,21 +13,48 @@ StillkCode é um projeto independente. A ideia de ADE — um servidor dono do wo
 5. **Model Registry** — versões, métricas, comparação, exportação e histórico.
 6. **Pipeline & Deployment** — pipelines, agenda, inferência e data drift.
 
-## Rodar
+## Instalar o app
+
+Baixe o instalador da [última release](https://github.com/Lucaskjkk/StillkCode/releases/latest):
+
+- macOS: `StillkCode_*.dmg`
+- Windows: `StillkCode_*-setup.exe`
+- Linux: `.AppImage` ou `.deb`
+
+Requisitos de uso: Python 3.12+ e Git no PATH.
+
+O app abre uma janela própria, sobe o motor local e usa `~/.stillkcode` para dados. Na primeira execução, o workspace inicial recebe a amostra `iris-classifier`.
+
+## Desenvolver
 
 Requisitos: Rust estável, Node.js 22+, Python 3.12+ e Git.
 
 ```bash
-cd web
 npm install
-npm run build
-cd ..
+npm --prefix web install
+npm --prefix web run build
 cargo run -p stillk-server -- --workspace samples/iris-classifier --web web/dist
 ```
 
-Abra `http://127.0.0.1:7420`.
+Servidor local: `http://127.0.0.1:7420`.
 
-Em desenvolvimento:
+App desktop em desenvolvimento:
+
+```bash
+npm install
+npm --prefix web install
+npm run desktop
+```
+
+Gerar o instalador desta máquina:
+
+```bash
+npm run desktop:build
+```
+
+Os artefatos saem em `target/release/bundle`.
+
+Em desenvolvimento web:
 
 ```bash
 cargo run -p stillk-server -- --workspace samples/iris-classifier

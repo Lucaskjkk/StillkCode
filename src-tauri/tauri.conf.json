@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "StillkCode",
+  "version": "0.1.0",
+  "identifier": "com.stillkcode.desktop",
+  "build": {
+    "beforeDevCommand": "npm --prefix web run build",
+    "beforeBuildCommand": "npm --prefix web run build",
+    "frontendDist": "../web/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "ADE para machine learning",
+    "longDescription": "StillkCode é um ambiente de desenvolvimento para machine learning, com workspace, datasets, experimentos e terminal locais.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../web/dist/": "web/",
+      "../samples/iris-classifier/": "samples/iris-classifier/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

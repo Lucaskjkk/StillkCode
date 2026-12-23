@@ -1,6 +1,7 @@
 /target
 /web/node_modules
 /web/dist
+/node_modules
 /.stillk
 **/.venv
 **/__pycache__
@@ -9,3 +10,5 @@ samples/**/.git
 .DS_Store
 .env
 .env.*
+src-tauri/target
+src-tauri/gen
