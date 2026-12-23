@@ -651,7 +651,7 @@ function ResizeHandle({
       aria-valuemax={max}
       aria-valuenow={width}
       tabIndex={0}
-      title="Arraste para ajustar. Duplo clique restaura o tamanho."
+      title="Redimensionar"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
