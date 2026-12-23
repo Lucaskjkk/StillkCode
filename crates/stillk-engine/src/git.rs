@@ -54,7 +54,7 @@ pub fn is_repo_root(root: &Path) -> bool {
 pub fn status(root: &Path) -> GitStatus {
     if !is_repo_root(root) {
         return GitStatus {
-            branch: "sem-git".into(),
+            branch: "no-git".into(),
             dirty: false,
             files: Vec::new(),
             available: false,

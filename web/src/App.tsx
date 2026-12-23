@@ -32,6 +32,7 @@ import {
   YAxis,
 } from "recharts";
 import { api, type FileNode, type Table } from "./api";
+import { isConnectProvider, isDefaultChatTitle, translateError, useI18n } from "./i18n";
 import { ProviderLogo, RepoLogo } from "./logos";
 
 type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
@@ -66,46 +67,47 @@ type ProviderItem = {
 type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
 type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
-const NO_PROVIDER = "Conecte um provedor";
-
 function connectedProvidersOf(providers: ProviderItem[]) {
   return providers.filter((item) => item.enabled);
 }
 
-function chatAgentLabel(providers: ProviderItem[], model: string) {
+function chatAgentLabel(providers: ProviderItem[], model: string, connectLabel: string) {
   const connected = connectedProvidersOf(providers);
-  if (connected.length === 0) return NO_PROVIDER;
+  if (connected.length === 0) return connectLabel;
   if (connected.some((item) => item.name === model)) return model;
   return (connected.find((item) => item.active) || connected[0]).name;
 }
 
-const MODES: Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> = {
-  project: {
-    label: "Projeto",
-    hint: "Abrir código, Git e ambiente",
-    placeholder: "Pergunte sobre o projeto, arquivos ou Git",
-    suggestions: ["Onde está o train.py?", "Como crio o venv?", "Quais arquivos mudaram?"],
-  },
-  training: {
-    label: "Treinamento",
-    hint: "Runs, métricas e modelo",
-    placeholder: "Pergunte sobre treino, loss ou o modelo",
-    suggestions: ["Treine a amostra e mostre a accuracy", "Compare os últimos runs", "Explique a loss deste treino"],
-  },
-  dataset: {
-    label: "Dataset",
-    hint: "Tabelas, nulos e outliers",
-    placeholder: "Pergunte sobre colunas, nulos ou outliers",
-    suggestions: ["Qual o perfil do iris.csv?", "Onde estão os outliers?", "Mostre a correlação das features"],
-  },
-};
+function modeCopy(t: ReturnType<typeof useI18n>["t"]): Record<Mode, { label: string; hint: string; placeholder: string; suggestions: string[] }> {
+  return {
+    project: {
+      label: t("project"),
+      hint: t("projectHint"),
+      placeholder: t("projectPlaceholder"),
+      suggestions: [t("projectSuggest1"), t("projectSuggest2"), t("projectSuggest3")],
+    },
+    training: {
+      label: t("training"),
+      hint: t("trainingHint"),
+      placeholder: t("trainingPlaceholder"),
+      suggestions: [t("trainingSuggest1"), t("trainingSuggest2"), t("trainingSuggest3")],
+    },
+    dataset: {
+      label: t("dataset"),
+      hint: t("datasetHint"),
+      placeholder: t("datasetPlaceholder"),
+      suggestions: [t("datasetSuggest1"), t("datasetSuggest2"), t("datasetSuggest3")],
+    },
+  };
+}
 
 export default function App() {
+  const { t, locale } = useI18n();
   const [view, setView] = useState<View>("chat");
   const [mode, setMode] = useState<Mode>("project");
   const [projectOpen, setProjectOpen] = useState(() => sessionStorage.getItem("stillk.project") === "1");
   const [workspace, setWorkspace] = useState("");
-  const [branch, setBranch] = useState("sem-git");
+  const [branch, setBranch] = useState("no-git");
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -117,7 +119,7 @@ export default function App() {
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
-  const [commitMsg, setCommitMsg] = useState("atualiza experimento");
+  const [commitMsg, setCommitMsg] = useState("update experiment");
   const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const [panelMenu, setPanelMenu] = useState(false);
   const [repoPopup, setRepoPopup] = useState(false);
@@ -127,7 +129,7 @@ export default function App() {
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState("Conecte um provedor");
+  const [model, setModel] = useState("Connect a provider");
   const [models, setModels] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
@@ -185,10 +187,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    setModel((current) => chatAgentLabel(providers, current));
-  }, [providers]);
-
-  useEffect(() => {
     refreshChats();
     refreshProviders();
     if (sessionStorage.getItem("stillk.project") === "1") {
@@ -224,16 +222,23 @@ export default function App() {
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
   );
-  const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || "projeto";
+  const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || t("project");
   const added = gitFiles.filter((file) => /A|\?\?|added/i.test(file.status)).length;
   const removed = gitFiles.filter((file) => /D|deleted/i.test(file.status)).length;
-  const modeInfo = MODES[mode];
+  const modes = modeCopy(t);
+  const modeInfo = modes[mode];
   const latestRun = runs[0];
   const latestAccuracy = [...(latestRun?.metrics || [])].reverse().find((metric: any) => metric.key === "accuracy")?.value;
   const connectedProviders = connectedProvidersOf(providers);
   const canChat = connectedProviders.length > 0;
-  const modelChoices = canChat ? connectedProviders.map((item) => item.name) : [NO_PROVIDER];
-  const agentLabel = chatAgentLabel(providers, model);
+  const connectLabel = t("connectProvider");
+  const modelChoices = canChat ? connectedProviders.map((item) => item.name) : [connectLabel];
+  const agentLabel = chatAgentLabel(providers, model, connectLabel);
+  const branchLabel = branch === "sem-git" || branch === "no-git" ? t("noGit") : branch;
+
+  useEffect(() => {
+    setModel((current) => chatAgentLabel(providers, current, connectLabel));
+  }, [providers, connectLabel]);
 
   async function markOpened(path: string) {
     setWorkspace(path);
@@ -300,7 +305,7 @@ export default function App() {
     if (chatId) return chatId;
     const created = await api<ChatItem>("/api/chats", {
       method: "POST",
-      body: JSON.stringify({ title: "Novo chat", mode, model: agentLabel }),
+      body: JSON.stringify({ title: "New chat", mode, model: agentLabel }),
     });
     setChatId(created.id);
     await refreshChats();
@@ -312,13 +317,13 @@ export default function App() {
     if (!question || busy) return;
     if (!canChat) {
       showView("providers");
-      setError("Conecte um provedor para enviar mensagens.");
+      setError(t("connectProviderSend"));
       return;
     }
     if (agentLabel !== model) setModel(agentLabel);
     if (!projectOpen) {
       setView("chat");
-      setError("Abra um arquivo, uma pasta ou conecte um repositório.");
+      setError(t("openProjectFirst"));
       return;
     }
     setBusy(true);
@@ -355,7 +360,7 @@ export default function App() {
   }
 
   async function changeModel(next: string) {
-    if (!canChat || next === "Conecte um provedor") {
+    if (!canChat || isConnectProvider(next) || next === connectLabel) {
       showView("providers");
       return;
     }
@@ -402,22 +407,22 @@ export default function App() {
         </div>
         <label className="search">
           <Search size={14} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search")} />
         </label>
         <div className="side-actions">
-          <button className="icon-btn" title="Novo chat" onClick={startChat}>
+          <button className="icon-btn" title={t("newChat")} onClick={startChat}>
             <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}>
+          <button className="icon-btn" title={t("open")} onClick={() => chooseMode(mode)}>
             <FolderGit2 size={15} />
           </button>
-          <button className="icon-btn" title="Limpar busca" onClick={() => setQuery("")}>
+          <button className="icon-btn" title={t("clearSearch")} onClick={() => setQuery("")}>
             <ListFilter size={15} />
           </button>
         </div>
         <div className="side-scroll">
           {visibleChats.length === 0 ? (
-            <p className="empty-chats">Nenhum chat ainda. O histórico aparece quando a API do cliente gravar uma conversa.</p>
+            <p className="empty-chats">{t("emptyChats")}</p>
           ) : null}
           {visibleChats.map((chat) => (
             <button
@@ -428,27 +433,27 @@ export default function App() {
               <div className="thread-top">
                 <span className="proj">
                   <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
-                  {MODES[chat.mode]?.label || chat.mode}
+                  {modes[chat.mode]?.label || chat.mode}
                 </span>
-                <span>{chatAgentLabel(providers, chat.model)}</span>
+                <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>
               </div>
-              <strong>{chat.title}</strong>
+              <strong>{isDefaultChatTitle(chat.title) ? t("newChat") : chat.title}</strong>
             </button>
           ))}
         </div>
         <div className="sidebar-foot">
-          <button className="icon-btn" title="Providers" onClick={() => showView("providers")}>
+          <button className="icon-btn" title={t("settings")} onClick={() => showView("providers")}>
             <Settings size={15} />
           </button>
-          <button className={`icon-btn ${view === "pulls" ? "on" : ""}`} title="Pull requests" onClick={() => showView("pulls")}>
+          <button className={`icon-btn ${view === "pulls" ? "on" : ""}`} title={t("pullRequests")} onClick={() => showView("pulls")}>
             <GitPullRequest size={15} />
           </button>
-          <button className={`icon-btn ${view === "issues" ? "on" : ""}`} title="Issues" onClick={() => showView("issues")}>
+          <button className={`icon-btn ${view === "issues" ? "on" : ""}`} title={t("issues")} onClick={() => showView("issues")}>
             <CircleDot size={15} />
           </button>
-          <div className="usage-strip" aria-label="Uso dos provedores">
+          <div className="usage-strip" aria-label={t("settings")}>
             {usage.map((item) => (
-              <span key={item.id} className="usage-ring" title={`${item.name}: ${item.percent}%`}>
+              <span key={item.id} className="usage-ring" title={t("usageOf", { name: item.name, percent: item.percent })}>
                 <svg viewBox="0 0 36 36" aria-hidden="true">
                   <circle cx="18" cy="18" r="15" />
                   <circle
@@ -468,41 +473,41 @@ export default function App() {
       <main className="stage">
         <header className="topbar">
           <div className="crumb">
-            <button className="icon-btn" onClick={() => setSidebar((value) => !value)} title="Sidebar">
+            <button className="icon-btn" onClick={() => setSidebar((value) => !value)} title={t("sidebar")}>
               <PanelLeft size={15} />
             </button>
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
             <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{view === "chat" ? modeInfo.label : view === "providers" ? "Providers" : view === "pulls" ? "Pull requests" : view === "issues" ? "Issues" : view}</b>
+            <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "workspace" ? t("code") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
           </div>
           <div className="top-actions">
             {projectOpen ? (
               <div className="view-switch">
                 {([
-                  ["chat", "Chat"],
-                  ["workspace", "Código"],
-                  ["datasets", "Dados"],
-                  ["experiments", "Treino"],
-                  ["registry", "Modelos"],
-                  ["pipelines", "Deploy"],
+                  ["chat", t("chat")],
+                  ["workspace", t("code")],
+                  ["datasets", t("data")],
+                  ["experiments", t("train")],
+                  ["registry", t("models")],
+                  ["pipelines", t("deploy")],
                 ] as [View, string][]).map(([id, label]) => (
                   <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
                 ))}
               </div>
             ) : null}
-            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>Providers</button>
-            <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
+            <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>{t("settings")}</button>
+            <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title={t("terminal")}>
               <TerminalSquare size={15} />
             </button>
             {panelAllowed ? (
-              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
+              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title={t("panel")}>
                 <PanelRight size={15} />
               </button>
             ) : null}
           </div>
         </header>
-        {error ? <div className="banner">{error}</div> : null}
+        {error ? <div className="banner">{translateError(error, locale)}</div> : null}
         <div className="canvas">
           {view === "chat" ? (
             <div className="chat-stage">
@@ -511,13 +516,13 @@ export default function App() {
                   {messages.length === 0 ? (
                     <div className="home">
                       <img src="/mark.svg" alt="" />
-                      <h1>O que vamos abrir?</h1>
-                      <p>Escolha um modo. As sugestões do chat mudam com a seleção.</p>
+                      <h1>{t("homeTitle")}</h1>
+                      <p>{t("homeHint")}</p>
                       <div className="mode-grid">
-                        {(Object.keys(MODES) as Mode[]).map((id) => (
+                        {(Object.keys(modes) as Mode[]).map((id) => (
                           <button key={id} className={`mode-card ${id} ${mode === id ? "on" : ""}`} onClick={() => chooseMode(id)}>
-                            <strong>{MODES[id].label}</strong>
-                            <span>{MODES[id].hint}</span>
+                            <strong>{modes[id].label}</strong>
+                            <span>{modes[id].hint}</span>
                           </button>
                         ))}
                       </div>
@@ -547,26 +552,26 @@ export default function App() {
                 <div className="composer">
                   <textarea
                     value={draft}
-                    placeholder={canChat ? modeInfo.placeholder : NO_PROVIDER}
+                    placeholder={canChat ? modeInfo.placeholder : connectLabel}
                     rows={2}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
                   />
                   <div className="composer-bar">
                     <div className="composer-left">
-                      <button className="icon-btn" title="Abrir" onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
+                      <button className="icon-btn" title={t("open")} onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
                     </div>
                     <div className="composer-right">
                       {canChat ? (
-                        <select className="model-select" value={agentLabel} onChange={(e) => changeModel(e.target.value)} aria-label="Modelo do chat">
+                        <select className="model-select" value={agentLabel} onChange={(e) => changeModel(e.target.value)} aria-label={t("chatModel")}>
                           {modelChoices.map((item) => <option key={item}>{item}</option>)}
                         </select>
                       ) : (
-                        <button className="model-select model-connect" type="button" onClick={() => showView("providers")} aria-label="Modelo do chat">
-                          {NO_PROVIDER}
+                        <button className="model-select model-connect" type="button" onClick={() => showView("providers")} aria-label={t("chatModel")}>
+                          {connectLabel}
                         </button>
                       )}
-                      <button className="icon-btn" title="Voz" type="button"><Mic size={15} /></button>
+                      <button className="icon-btn" title={t("voice")} type="button"><Mic size={15} /></button>
                       <button className={`send ${canChat && draft.trim() ? "ready" : ""}`} disabled={!canChat} onClick={() => send()}><ArrowUp size={15} /></button>
                     </div>
                   </div>
@@ -613,7 +618,7 @@ export default function App() {
             menu={panelMenu}
             projectOpen={projectOpen}
             workspace={workspace}
-            branch={branch}
+            branch={branchLabel}
             remote={remote}
             gitFiles={gitFiles}
             channels={channels}
@@ -690,6 +695,7 @@ function ResizeHandle({
   onReset: () => void;
   onDrag: (active: boolean) => void;
 }) {
+  const { t } = useI18n();
   const drag = useRef<{ x: number; width: number } | null>(null);
 
   function apply(next: number) {
@@ -726,12 +732,12 @@ function ResizeHandle({
       className={`resize-handle ${side === "sidebar" ? "left" : "right"}`}
       role="separator"
       aria-orientation="vertical"
-      aria-label={side === "sidebar" ? "Redimensionar barra esquerda" : "Redimensionar barra direita"}
+      aria-label={side === "sidebar" ? t("resizeLeft") : t("resizeRight")}
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={width}
       tabIndex={0}
-      title="Redimensionar"
+      title={t("resize")}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -754,17 +760,19 @@ function ResizeHandle({
   );
 }
 
-const PANEL_ITEMS: { id: PanelTab; label: string; key: string }[] = [
-  { id: "browser", label: "Navegador", key: "B" },
-  { id: "terminal", label: "Terminal", key: "T" },
-  { id: "files", label: "Arquivos", key: "F" },
-  { id: "diff", label: "Diff", key: "D" },
-  { id: "pull", label: "Pull request", key: "P" },
-  { id: "linked", label: "Itens ligados", key: "L" },
-  { id: "device", label: "Dispositivo", key: "M" },
-  { id: "agents", label: "Subagentes", key: "A" },
-  { id: "sidechat", label: "Chat lateral", key: "S" },
-];
+function panelItems(t: ReturnType<typeof useI18n>["t"]): { id: PanelTab; label: string; key: string }[] {
+  return [
+    { id: "browser", label: t("browser"), key: "B" },
+    { id: "terminal", label: t("terminal"), key: "T" },
+    { id: "files", label: t("files"), key: "F" },
+    { id: "diff", label: t("diff"), key: "D" },
+    { id: "pull", label: t("pullRequest"), key: "P" },
+    { id: "linked", label: t("linkedItems"), key: "L" },
+    { id: "device", label: t("device"), key: "M" },
+    { id: "agents", label: t("agents"), key: "A" },
+    { id: "sidechat", label: t("sideChat"), key: "S" },
+  ];
+}
 
 function RightPanel({
   tab,
@@ -799,6 +807,8 @@ function RightPanel({
   onOpenFile: (path: string) => void;
   onError: (value: string) => void;
 }) {
+  const { t } = useI18n();
+  const items = panelItems(t);
   const [tree, setTree] = useState<FileNode | null>(null);
   const [diff, setDiff] = useState("");
   const [device, setDevice] = useState<{ host: string; os: string; arch: string; workspace: string } | null>(null);
@@ -806,7 +816,7 @@ function RightPanel({
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [sideDraft, setSideDraft] = useState("");
   const [sideMessages, setSideMessages] = useState<string[]>([]);
-  const current = PANEL_ITEMS.find((item) => item.id === tab) || PANEL_ITEMS[3];
+  const current = items.find((item) => item.id === tab) || items[3];
 
   useEffect(() => {
     if (!projectOpen) {
@@ -834,12 +844,12 @@ function RightPanel({
         <button className="right-tab" onClick={(event) => { event.stopPropagation(); onMenu(); }}>
           <span>{current.label}</span>
         </button>
-        <button className="icon-btn" title="Painéis" onClick={(event) => { event.stopPropagation(); onMenu(); }}><Plus size={15} /></button>
-        <button className="icon-btn" title="Minimizar" onClick={onMinimize}><PanelRight size={15} /></button>
+        <button className="icon-btn" title={t("panels")} onClick={(event) => { event.stopPropagation(); onMenu(); }}><Plus size={15} /></button>
+        <button className="icon-btn" title={t("minimize")} onClick={onMinimize}><PanelRight size={15} /></button>
       </div>
       {menu ? (
         <div className="right-menu" onClick={(event) => event.stopPropagation()}>
-          {PANEL_ITEMS.map((item) => (
+          {items.map((item) => (
             <button key={item.id} className={tab === item.id ? "on" : ""} onClick={() => onTab(item.id)}>
               <span>{item.label}</span>
               <kbd>{item.key}</kbd>
@@ -850,7 +860,7 @@ function RightPanel({
       <div className="right-body">
         {tab === "diff" ? (
           !projectOpen || (!diff.trim() && gitFiles.length === 0) ? (
-            <p className="right-empty">Nenhuma alteração nesta seleção.</p>
+            <p className="right-empty">{t("noChanges")}</p>
           ) : (
             <div className="right-stack">
               {gitFiles.map((file) => (
@@ -865,7 +875,7 @@ function RightPanel({
         ) : null}
         {tab === "files" ? (
           !projectOpen || !tree ? (
-            <p className="right-empty">Abra uma pasta para ver os arquivos.</p>
+            <p className="right-empty">{t("openFolderFiles")}</p>
           ) : (
             <PanelFileTree node={tree} onOpen={onOpenFile} />
           )
@@ -874,7 +884,7 @@ function RightPanel({
         {tab === "browser" ? (
           <div className="right-stack">
             <input value={browserUrl} onChange={(event) => setBrowserUrl(event.target.value)} />
-            <iframe className="right-frame" title="Navegador" src={browserUrl} />
+            <iframe className="right-frame" title={t("browser")} src={browserUrl} />
           </div>
         ) : null}
         {tab === "pull" ? (
@@ -885,14 +895,14 @@ function RightPanel({
               <a href={pull.url} target="_blank" rel="noreferrer">{pull.url}</a>
             </div>
           ) : (
-            <p className="right-empty">{projectOpen ? `Nenhum pull request em ${branch}${remote ? ` · ${remote}` : ""}.` : "Nenhum pull request nesta seleção."}</p>
+            <p className="right-empty">{projectOpen ? t("noPullOnBranch", { branch, remote: remote ? ` · ${remote}` : "" }) : t("noPullSelection")}</p>
           )
         ) : null}
         {tab === "linked" ? (
           <div className="right-stack">
-            <div className="panel-row"><span className="label">Modelo</span><span>{model}</span></div>
-            <div className="panel-row"><span className="label">Branch</span><span>{projectOpen ? branch : "—"}</span></div>
-            {channels.length === 0 ? <p className="right-empty">Nenhum item ligado.</p> : null}
+            <div className="panel-row"><span className="label">{t("model")}</span><span>{isConnectProvider(model) ? t("connectProvider") : model}</span></div>
+            <div className="panel-row"><span className="label">{t("branch")}</span><span>{projectOpen ? branch : "—"}</span></div>
+            {channels.length === 0 ? <p className="right-empty">{t("noLinked")}</p> : null}
             {channels.map((channel) => (
               <div key={channel.id} className="panel-row"><span className="label">{channel.name}</span><span>{channel.status}</span></div>
             ))}
@@ -900,20 +910,20 @@ function RightPanel({
         ) : null}
         {tab === "device" ? (
           <div className="right-stack">
-            <div className="panel-row"><span className="label">Máquina</span><span>{device?.host || "—"}</span></div>
-            <div className="panel-row"><span className="label">Sistema</span><span>{device ? `${device.os} ${device.arch}` : "—"}</span></div>
-            <div className="panel-row"><span className="label">Workspace</span><span>{projectOpen ? (workspace || device?.workspace) : "nenhum"}</span></div>
+            <div className="panel-row"><span className="label">{t("machine")}</span><span>{device?.host || "—"}</span></div>
+            <div className="panel-row"><span className="label">{t("system")}</span><span>{device ? `${device.os} ${device.arch}` : "—"}</span></div>
+            <div className="panel-row"><span className="label">{t("workspace")}</span><span>{projectOpen ? (workspace || device?.workspace) : t("none")}</span></div>
           </div>
         ) : null}
-        {tab === "agents" ? <p className="right-empty">Nenhum subagente nesta sessão.</p> : null}
+        {tab === "agents" ? <p className="right-empty">{t("noAgents")}</p> : null}
         {tab === "sidechat" ? (
           <div className="right-stack side-chat">
-            {sideMessages.length === 0 ? <p className="right-empty">Chat lateral vazio.</p> : null}
+            {sideMessages.length === 0 ? <p className="right-empty">{t("emptySideChat")}</p> : null}
             {sideMessages.map((item, index) => <div key={index} className="change-item">{item}</div>)}
             <input
               value={sideDraft}
               onChange={(event) => setSideDraft(event.target.value)}
-              placeholder="Nota do chat lateral"
+              placeholder={t("sideChatNote")}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && sideDraft.trim()) {
                   setSideMessages((prev) => [...prev, sideDraft.trim()]);
@@ -951,6 +961,7 @@ function ProviderView({
   onSaved: (name: string) => Promise<void>;
   onChanged: () => Promise<void>;
 }) {
+  const { t, locale, setLocale } = useI18n();
   const [catalog, setCatalog] = useState<{ kind: string; name: string; base_url: string; protocol: string; model: string }[]>([]);
   const [kind, setKind] = useState("openai");
   const [name, setName] = useState("OpenAI");
@@ -958,7 +969,7 @@ function ProviderView({
   const [apiKey, setApiKey] = useState("");
   const [modelName, setModelName] = useState("gpt-4.1-mini");
   const [protocol, setProtocol] = useState("openai");
-  const [checked, setChecked] = useState("ainda não verificado");
+  const [checked, setChecked] = useState("");
   const [status, setStatus] = useState("");
 
   useEffect(() => {
@@ -980,7 +991,7 @@ function ProviderView({
       return;
     }
     if (!item) return;
-    setName(item.name);
+    setName(item.kind === "custom" ? t("customProvider") : item.name);
     setBaseUrl(item.base_url);
     setModelName(item.model);
     setProtocol(item.protocol);
@@ -1039,27 +1050,34 @@ function ProviderView({
 
   async function checkSelected() {
     if (!selected) {
-      setStatus("Conecte o provider para verificar.");
+      setStatus(t("checkProviderFirst"));
       return;
     }
     try {
       const result = await api<{ status: string }>(`/api/providers/${selected.id}/check`, { method: "POST" });
-      setStatus(result.status);
-      setChecked("agora");
+      setStatus(translateError(result.status, locale));
+      setChecked(t("justNow"));
     } catch (err) {
-      setStatus((err as Error).message);
-      setChecked("agora");
+      setStatus(translateError((err as Error).message, locale));
+      setChecked(t("justNow"));
     }
   }
 
   return (
     <section className="providers-shell">
+      <div className="language-settings">
+        <strong>{t("language")}</strong>
+        <div className="language-options">
+          <button className={`chip ${locale === "en" ? "on" : ""}`} onClick={() => setLocale("en")}>{t("english")}</button>
+          <button className={`chip ${locale === "pt" ? "on" : ""}`} onClick={() => setLocale("pt")}>{t("portuguese")}</button>
+        </div>
+      </div>
       <div className="providers-head">
         <div className="providers-title">
-          <h2>Providers</h2>
-          <button className="icon-btn" title="Adicionar provider" onClick={() => applyKind("custom")}><Plus size={15} /></button>
+          <h2>{t("settings")}</h2>
+          <button className="icon-btn" title={t("addProvider")} onClick={() => applyKind("custom")}><Plus size={15} /></button>
         </div>
-        <button className="ghost" onClick={checkSelected}>{checked}</button>
+        <button className="ghost" onClick={checkSelected}>{checked || t("notChecked")}</button>
       </div>
       <div className="providers-layout">
         <div className="providers-list">
@@ -1070,9 +1088,9 @@ function ProviderView({
               <button key={item.kind} className={`provider-item ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
                 <ProviderLogo kind={item.kind} />
                 <span className="provider-copy">
-                  <strong>{saved?.name || item.name}</strong>
+                  <strong>{saved?.name || (item.kind === "custom" ? t("customProvider") : item.name)}</strong>
                   <small className={connected ? "ok" : "bad"}>
-                    {saved ? (saved.enabled ? (connected ? "Conectado" : "Sem chave") : "Desligado") : "Não conectado"}
+                    {saved ? (saved.enabled ? (connected ? t("connected") : t("noKey")) : t("disabled")) : t("notConnected")}
                     {saved ? ` · ${saved.model}` : ""}
                   </small>
                 </span>
@@ -1086,7 +1104,7 @@ function ProviderView({
               </button>
             );
           })}
-          <button className="provider-add" onClick={() => applyKind("custom")}>+ Adicionar provider</button>
+          <button className="provider-add" onClick={() => applyKind("custom")}>+ {t("addProvider")}</button>
         </div>
         <div className="provider-detail">
           <div className="provider-detail-title">
@@ -1094,27 +1112,27 @@ function ProviderView({
             <h3>{name}</h3>
           </div>
           <div className="detail-block">
-            <strong>Status</strong>
-            <p className={selected ? "ok" : "bad"}>{status || (selected ? "Conectado. A chave fica no servidor." : "Não conectado. Informe a chave e conecte.")}</p>
+            <strong>{t("status")}</strong>
+            <p className={selected ? "ok" : "bad"}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
           </div>
-          <label>Nome de exibição<input value={name} onChange={(event) => setName(event.target.value)} /></label>
-          <label>URL base<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
-          <label>Modelo<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
-          <label>Protocolo
+          <label>{t("displayName")}<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+          <label>{t("baseUrl")}<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
+          <label>{t("model")}<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
+          <label>{t("protocol")}
             <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
-              <option value="openai">OpenAI compatível</option>
+              <option value="openai">{t("openaiCompatible")}</option>
               <option value="anthropic">Anthropic</option>
             </select>
           </label>
           <div className="detail-block">
-            <strong>Conta</strong>
-            <p>A chave de API fica só no servidor e não volta para a tela.</p>
-            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={selected?.has_key ? "chave salva" : "cole a chave de API"} />
+            <strong>{t("account")}</strong>
+            <p>{t("keyHint")}</p>
+            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={selected?.has_key ? t("savedKey") : t("pasteKey")} />
           </div>
           <div className="row">
-            <button className="solid" onClick={save}>Conectar</button>
-            {selected ? <button className="ghost" onClick={() => activate(selected.id, selected.name)}>{selected.active ? "Ativo" : "Usar no chat"}</button> : null}
-            {selected ? <button className="ghost" onClick={() => remove(selected.id)}>Remover</button> : null}
+            <button className="solid" onClick={save}>{t("connect")}</button>
+            {selected ? <button className="ghost" onClick={() => activate(selected.id, selected.name)}>{selected.active ? t("active") : t("useInChat")}</button> : null}
+            {selected ? <button className="ghost" onClick={() => remove(selected.id)}>{t("remove")}</button> : null}
           </div>
         </div>
       </div>
@@ -1133,6 +1151,7 @@ function ActivityView({
   onConfigure: () => void;
   onError: (value: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const [configured, setConfigured] = useState(true);
   const [items, setItems] = useState<RepoActivity[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -1160,19 +1179,19 @@ function ActivityView({
   return (
     <div className="page activity-page">
       <div className="activity-head">
-        <h2>{kind === "pulls" ? "Pull requests" : "Issues"}</h2>
+        <h2>{kind === "pulls" ? t("pullRequests") : t("issues")}</h2>
       </div>
-      {busy ? <p className="muted">Carregando…</p> : null}
+      {busy ? <p className="muted">{t("loading")}</p> : null}
       {!busy && !configured ? (
         <div className="activity-empty">
-          <p>Nenhum ambiente configurado. Conecte GitHub, Bitbucket ou outro serviço para ver {kind === "pulls" ? "os pull requests" : "as issues"}.</p>
-          <button className="chip" onClick={onConfigure}>Configurar ambiente</button>
+          <p>{t("noEnvironment", { kind: kind === "pulls" ? t("thePullRequests") : t("theIssues") })}</p>
+          <button className="chip" onClick={onConfigure}>{t("configureEnvironment")}</button>
         </div>
       ) : null}
       {!busy && configured && items.length === 0 ? (
-        <p className="muted">{kind === "pulls" ? "Nenhum pull request encontrado." : "Nenhuma issue encontrada."}</p>
+        <p className="muted">{kind === "pulls" ? t("noPullsFound") : t("noIssuesFound")}</p>
       ) : null}
-      {errors.map((item) => <p key={item} className="muted">{item}</p>)}
+      {errors.map((item) => <p key={item} className="muted">{translateError(item, locale)}</p>)}
       <div className="activity-list">
         {items.map((item) => (
           <a key={item.id} className="activity-row" href={item.url} target="_blank" rel="noreferrer">
@@ -1189,12 +1208,13 @@ function ActivityView({
 }
 
 function OpenActions({ onFile, onFolder, onRepo }: { onFile: () => void; onFolder: () => void; onRepo: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="open-actions">
       <div className="open-row">
-        <button className="chip" onClick={onFile}>Abrir arquivo</button>
-        <button className="chip" onClick={onFolder}>Abrir pasta</button>
-        <button className="chip" onClick={onRepo}>Conectar repo</button>
+        <button className="chip" onClick={onFile}>{t("openFile")}</button>
+        <button className="chip" onClick={onFolder}>{t("openFolder")}</button>
+        <button className="chip" onClick={onRepo}>{t("connectRepo")}</button>
       </div>
     </div>
   );
@@ -1209,12 +1229,13 @@ function RepoPopup({
   onError: (value: string) => void;
   onConnect: (url: string, hostId?: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const hosts = [
-    { kind: "github", name: "GitHub", hint: "Token com acesso aos repositórios" },
-    { kind: "gitlab", name: "GitLab", hint: "Personal access token" },
-    { kind: "bitbucket", name: "Bitbucket", hint: "Token ou usuário:senha de app" },
-    { kind: "azure", name: "Azure DevOps", hint: "PAT e organização" },
-    { kind: "url", name: "URL Git", hint: "Clone direto por URL" },
+    { kind: "github", name: "GitHub", hint: t("githubHint") },
+    { kind: "gitlab", name: "GitLab", hint: t("gitlabHint") },
+    { kind: "bitbucket", name: "Bitbucket", hint: t("bitbucketHint") },
+    { kind: "azure", name: "Azure DevOps", hint: t("azureHint") },
+    { kind: "url", name: t("gitUrl"), hint: t("gitUrlHint") },
   ];
   const [kind, setKind] = useState("github");
   const [token, setToken] = useState("");
@@ -1263,7 +1284,7 @@ function RepoPopup({
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal repo-modal" onClick={(event) => event.stopPropagation()}>
-        <h2>Conectar repositório</h2>
+        <h2>{t("connectRepository")}</h2>
         <div className="repo-hosts">
           {hosts.map((host) => (
             <button key={host.kind} className={`repo-host ${kind === host.kind ? "on" : ""}`} onClick={() => { setKind(host.kind); setRepos([]); }}>
@@ -1278,13 +1299,13 @@ function RepoPopup({
         {kind === "url" ? (
           <div className="open-form">
             <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://github.com/org/repo.git" />
-            <button className="solid" onClick={() => onConnect(url)}>Conectar</button>
+            <button className="solid" onClick={() => onConnect(url)}>{t("connect")}</button>
           </div>
         ) : (
           <>
-            {kind === "azure" ? <input value={org} onChange={(event) => setOrg(event.target.value)} placeholder="Organização" /> : null}
-            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Token de acesso" />
-            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? "Conectando..." : "Conectar e listar repos"}</button>
+            {kind === "azure" ? <input value={org} onChange={(event) => setOrg(event.target.value)} placeholder={t("organization")} /> : null}
+            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder={t("accessToken")} />
+            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? t("connecting") : t("connectAndList")}</button>
           </>
         )}
         {saved.length ? (
@@ -1300,7 +1321,7 @@ function RepoPopup({
           {repos.map((repo) => (
             <button key={repo.full_name} className="panel-row" onClick={() => onConnect(repo.clone_url, hostId)}>
               <span className="label">{repo.full_name}</span>
-              <span className="muted">{repo.private ? "privado" : "público"}</span>
+              <span className="muted">{repo.private ? t("privateRepo") : t("publicRepo")}</span>
             </button>
           ))}
         </div>
@@ -1310,6 +1331,7 @@ function RepoPopup({
 }
 
 function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; onError: (value: string) => void; onGit: () => void }) {
+  const { t } = useI18n();
   const [tree, setTree] = useState<FileNode | null>(null);
   const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
@@ -1367,13 +1389,13 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
     <section className="workspace">
       <div className="filepane">
         <div className="toolbar">
-          <strong>Arquivos</strong>
-          <button className="ghost" onClick={() => refresh()}>Atualizar</button>
+          <strong>{t("files")}</strong>
+          <button className="ghost" onClick={() => refresh()}>{t("refresh")}</button>
         </div>
-        {tree ? <FileTree node={tree} openPath={openPath} onOpen={openFile} /> : <p className="muted">sem arquivos</p>}
+        {tree ? <FileTree node={tree} openPath={openPath} onOpen={openFile} /> : <p className="muted">{t("noFiles")}</p>}
         <div className="venv-box">
-          <p className="muted">{venv?.exists ? venv.python : "venv ainda não criado"}</p>
-          <button className="ghost" onClick={async () => setVenv(await api("/api/venv", { method: "POST" }))}>Criar venv</button>
+          <p className="muted">{venv?.exists ? venv.python : t("venvMissing")}</p>
+          <button className="ghost" onClick={async () => setVenv(await api("/api/venv", { method: "POST" }))}>{t("createVenv")}</button>
           <input value={pkg} onChange={(e) => setPkg(e.target.value)} />
           <button
             className="ghost"
@@ -1385,7 +1407,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
               }
             }}
           >
-            Instalar
+            {t("install")}
           </button>
         </div>
       </div>
@@ -1399,7 +1421,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
               if (!notebook && notebooks[0]) openFile(notebooks[0]);
             }}
           >
-            Notebooks
+            {t("notebooks")}
           </button>
           <button
             className="ghost"
@@ -1411,11 +1433,11 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
               }
             }}
           >
-            Salvar
+            {t("save")}
           </button>
           <button className="solid" onClick={async () => {
             try { await api("/api/train/sample", { method: "POST" }); } catch (err) { onError((err as Error).message); }
-          }}>Treinar amostra</button>
+          }}>{t("trainSample")}</button>
         </div>
         {tab === "editor" ? (
           <Editor
@@ -1449,7 +1471,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
                         }
                       }}
                     >
-                      Rodar célula
+                      {t("runCell")}
                     </button>
                   ) : null}
                 </header>
@@ -1512,6 +1534,7 @@ function TerminalPane({ embedded = false }: { embedded?: boolean }) {
 }
 
 function DatasetView({ onError }: { onError: (value: string) => void }) {
+  const { t } = useI18n();
   const [datasets, setDatasets] = useState<string[]>([]);
   const [selected, setSelected] = useState("");
   const [table, setTable] = useState<Table | null>(null);
@@ -1564,10 +1587,10 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
       <div className="grid2">
         <article className="card"><h2>DataFrame</h2>{table ? <DataTable table={table} /> : null}</article>
         <article className="card">
-          <h2>Nulos e estatística</h2>
+          <h2>{t("nullsStats")}</h2>
           {profile ? (
             <table>
-              <thead><tr><th>coluna</th><th>tipo</th><th>nulos</th><th>média</th><th>desvio</th></tr></thead>
+              <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th>{t("nulls")}</th><th>{t("mean")}</th><th>{t("deviation")}</th></tr></thead>
               <tbody>
                 {profile.columns_profile.map((col: any) => (
                   <tr key={col.name}>
@@ -1582,7 +1605,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
           ) : null}
         </article>
         <article className="card">
-          <h2>Correlação</h2>
+          <h2>{t("correlation")}</h2>
           {corr ? (
             <table>
               <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name}>{name}</th>)}</tr></thead>
@@ -1600,7 +1623,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
           ) : null}
         </article>
         <article className="card">
-          <h2>Distribuição e outliers</h2>
+          <h2>{t("distribution")}</h2>
           <select value={column} onChange={async (event) => {
             const next = event.target.value;
             setColumn(next);
@@ -1620,12 +1643,12 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
             </ResponsiveContainer>
           </div>
           <ul className="plain">
-            {outliers.slice(0, 8).map((hit, idx) => <li key={idx}>linha {hit.row} · {hit.column} = {hit.value}</li>)}
+            {outliers.slice(0, 8).map((hit, idx) => <li key={idx}>{t("row")} {hit.row} · {hit.column} = {hit.value}</li>)}
           </ul>
         </article>
       </div>
       <article className="card">
-        <h2>PostgreSQL e MySQL</h2>
+        <h2>{t("sqlDatabases")}</h2>
         <div className="row">
           <select value={engine} onChange={(e) => setEngine(e.target.value)}>
             <option value="postgres">PostgreSQL</option>
@@ -1637,7 +1660,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
         <button className="solid" onClick={async () => {
           try { setTable(await api<Table>("/api/sql/query", { method: "POST", body: JSON.stringify({ engine, url, query }) })); }
           catch (err) { onError((err as Error).message); }
-        }}>Executar leitura</button>
+        }}>{t("runQuery")}</button>
       </article>
     </section>
   );
@@ -1659,6 +1682,7 @@ function DataTable({ table }: { table: Table }) {
 }
 
 function ExperimentView({ onError }: { onError: (value: string) => void }) {
+  const { t } = useI18n();
   const [runs, setRuns] = useState<any[]>([]);
   async function refresh() {
     try { setRuns(await api("/api/runs")); } catch (err) { onError((err as Error).message); }
@@ -1679,12 +1703,12 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
   return (
     <section className="page">
       <div className="toolbar">
-        <button className="ghost" onClick={() => refresh()}>Atualizar runs</button>
-        <button className="solid" onClick={async () => { try { await api("/api/train/sample", { method: "POST" }); await refresh(); } catch (err) { onError((err as Error).message); } }}>Novo treino</button>
+        <button className="ghost" onClick={() => refresh()}>{t("refreshRuns")}</button>
+        <button className="solid" onClick={async () => { try { await api("/api/train/sample", { method: "POST" }); await refresh(); } catch (err) { onError((err as Error).message); } }}>{t("newTraining")}</button>
       </div>
       <div className="grid2">
         <article className="card">
-          <h2>Histórico</h2>
+          <h2>{t("history")}</h2>
           {runs.map((run) => (
             <div key={run.id} className="runline">
               <div>
@@ -1695,7 +1719,7 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
           ))}
         </article>
         <article className="card">
-          <h2>Loss e accuracy</h2>
+          <h2>{t("lossAccuracy")}</h2>
           <div className="chart tall">
             <ResponsiveContainer width="100%" height={280}>
               <LineChart data={chart}>
@@ -1715,6 +1739,7 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
 }
 
 function RegistryView({ onError }: { onError: (value: string) => void }) {
+  const { t, locale } = useI18n();
   const [models, setModels] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   async function refresh() {
@@ -1731,12 +1756,12 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
   const versions = model?.versions ?? [];
   return (
     <section className="page">
-      <button className="ghost" onClick={() => refresh()}>Atualizar registry</button>
+      <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
           <table>
-            <thead><tr><th>versão</th><th>estágio</th><th>métricas</th><th>artefato</th><th></th></tr></thead>
+            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th></th></tr></thead>
             <tbody>
               {item.versions.map((version: any) => (
                 <tr key={version.id}>
@@ -1745,8 +1770,8 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
                   <td>{JSON.stringify(version.metrics)}</td>
                   <td>{version.artifact_path}</td>
                   <td>
-                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>Produção</button>
-                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>Exportar</button>
+                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>{t("production")}</button>
+                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>{t("export")}</button>
                   </td>
                 </tr>
               ))}
@@ -1755,21 +1780,22 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
         </article>
       ))}
       <article className="card">
-        <h2>Comparar versões</h2>
+        <h2>{t("compareVersions")}</h2>
         <div className="grid2">
           <pre>{JSON.stringify(versions[0]?.metrics ?? {}, null, 2)}</pre>
           <pre>{JSON.stringify(versions[1]?.metrics ?? versions[0]?.metrics ?? {}, null, 2)}</pre>
         </div>
       </article>
       <article className="card">
-        <h2>Histórico de alterações</h2>
-        <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {event.detail}</li>)}</ul>
+        <h2>{t("changeHistory")}</h2>
+        <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
       </article>
     </section>
   );
 }
 
 function PipelineView({ onError }: { onError: (value: string) => void }) {
+  const { t } = useI18n();
   const [pipelines, setPipelines] = useState<any[]>([]);
   const [deployments, setDeployments] = useState<any[]>([]);
   const [models, setModels] = useState<any[]>([]);
@@ -1790,7 +1816,7 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
     <section className="page">
       <div className="grid2">
         <article className="card">
-          <h2>Pipelines</h2>
+          <h2>{t("pipelines")}</h2>
           {pipelines.map((pipeline) => (
             <div key={pipeline.id} className="runline">
               <div><strong>{pipeline.name}</strong><div className="muted">{pipeline.schedule || "manual"}</div></div>
@@ -1800,37 +1826,37 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
                   setLog(result.log);
                   await refresh();
                 } catch (err) { onError((err as Error).message); }
-              }}>Rodar</button>
+              }}>{t("run")}</button>
             </div>
           ))}
           {log ? <pre>{log}</pre> : null}
         </article>
         <article className="card">
-          <h2>Deploy e inferência</h2>
+          <h2>{t("deployInfer")}</h2>
           <button className="solid" onClick={async () => {
             const model = models[0];
             const version = model?.versions?.[0];
-            if (!model || !version) { onError("registre um modelo antes do deploy"); return; }
+            if (!model || !version) { onError(t("registerModelFirst")); return; }
             await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
             await refresh();
-          }}>Publicar última versão</button>
+          }}>{t("publishLatest")}</button>
           <ul className="plain">{deployments.map((item) => <li key={item.id}>{item.name} · {item.status}</li>)}</ul>
           <textarea className="field" value={features} onChange={(e) => setFeatures(e.target.value)} />
           <button className="ghost" onClick={async () => {
             const deployment = deployments[0];
-            if (!deployment) { onError("publique um modelo primeiro"); return; }
+            if (!deployment) { onError(t("publishFirst")); return; }
             try { setInferOut(JSON.stringify(await api(`/api/infer/${deployment.id}`, { method: "POST", body: features }), null, 2)); }
             catch (err) { onError((err as Error).message); }
-          }}>Inferir</button>
+          }}>{t("infer")}</button>
           {inferOut ? <pre>{inferOut}</pre> : null}
         </article>
         <article className="card">
-          <h2>Data drift</h2>
+          <h2>{t("dataDrift")}</h2>
           <button className="ghost" onClick={async () => {
             try {
               setDrift(await api("/api/drift/check", { method: "POST", body: JSON.stringify({ deployment_id: deployments[0]?.id, baseline: "data/iris.csv", current: "data/iris-current.csv" }) }));
             } catch (err) { onError((err as Error).message); }
-          }}>Comparar baseline e produção</button>
+          }}>{t("compareDrift")}</button>
           {drift ? <pre>{JSON.stringify(drift, null, 2)}</pre> : null}
         </article>
       </div>

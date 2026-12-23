@@ -807,7 +807,7 @@ impl Store {
             model_id,
             Some(next),
             "register",
-            &format!("versão {next} registrada"),
+            &format!("version {next} registered"),
         )?;
         Ok(version)
     }
@@ -821,7 +821,7 @@ impl Store {
             model_id,
             Some(version),
             "stage",
-            &format!("versão {version} movida para {stage}"),
+            &format!("version {version} moved to {stage}"),
         )?;
         Ok(())
     }
@@ -1156,7 +1156,7 @@ impl Store {
         let chat = Chat {
             id: new_id(),
             title: if title.trim().is_empty() {
-                "Novo chat".into()
+                "New chat".into()
             } else {
                 title.trim().to_string()
             },
@@ -1246,7 +1246,7 @@ impl Store {
             self.get_chat(chat_id)?.title
         };
         self.conn.execute(
-            "UPDATE chats SET title = CASE WHEN title = 'Novo chat' AND ?1 = 'user' THEN ?2 ELSE title END, updated_at = ?3 WHERE id = ?4",
+            "UPDATE chats SET title = CASE WHEN title IN ('Novo chat', 'New chat') AND ?1 = 'user' THEN ?2 ELSE title END, updated_at = ?3 WHERE id = ?4",
             params![role, title, now(), chat_id],
         )?;
         Ok(message)

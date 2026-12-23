@@ -314,7 +314,7 @@ fn seed_sample(workspace: &Path, store: &Store) -> stillk_engine::Result<()> {
                 Some(&run_a.id),
                 &json!({"accuracy": 0.96, "loss": 0.11}),
                 "artifacts/model.json",
-                Some("exportação inicial"),
+                Some("initial export"),
             )?;
         }
     }
@@ -1337,7 +1337,7 @@ fn default_chat_model(store: &Store) -> Result<String, EngineError> {
         .find(|item| item.enabled && item.active)
         .or_else(|| providers.iter().find(|item| item.enabled))
         .map(|item| item.name.clone())
-        .unwrap_or_else(|| "Conecte um provedor".into()))
+        .unwrap_or_else(|| "Connect a provider".into()))
 }
 
 fn resolve_chat_provider(
@@ -1348,7 +1348,7 @@ fn resolve_chat_provider(
         return Ok(Some(provider));
     }
     let fallback = default_chat_model(store)?;
-    if fallback == "Conecte um provedor" {
+    if fallback == "Conecte um provedor" || fallback == "Connect a provider" {
         return Ok(None);
     }
     store.provider_by_name(&fallback)
@@ -1357,13 +1357,13 @@ fn resolve_chat_provider(
 async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let requested = body.model.as_deref().unwrap_or("");
-    let model = if requested.is_empty() || requested == "Stillk Copilot" || requested == "Conecte um provedor" {
+    let model = if requested.is_empty() || requested == "Stillk Copilot" || requested == "Conecte um provedor" || requested == "Connect a provider" {
         default_chat_model(&guard.store)?
     } else {
         requested.to_string()
     };
     let chat = guard.store.create_chat(
-        body.title.as_deref().unwrap_or("Novo chat"),
+        body.title.as_deref().unwrap_or("New chat"),
         body.mode.as_deref().unwrap_or("project"),
         &model,
         Some(&guard.workspace.display().to_string()),
@@ -1397,7 +1397,7 @@ async fn post_chat_message(
         let chat = guard.store.get_chat(&id)?;
         let provider = resolve_chat_provider(&guard.store, &chat.model)?;
         let Some(provider) = provider else {
-            return Err(EngineError::msg("Conecte um provedor").into());
+            return Err(EngineError::msg("Connect a provider").into());
         };
         guard.store.add_message(&id, "user", &text)?;
         (provider.name.clone(), provider)
@@ -1430,7 +1430,7 @@ async fn set_chat_model(
 ) -> ApiResult<Value> {
     let guard = state.inner.lock();
     if guard.store.provider_by_name(&body.model)?.is_none() {
-        return Err(EngineError::msg("Conecte um provedor").into());
+        return Err(EngineError::msg("Connect a provider").into());
     }
     Ok(Json(json!(guard.store.set_chat_model(&id, &body.model)?)))
 }
