@@ -478,9 +478,88 @@ button { cursor: pointer; }
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 10px 10px 10px 0;
-  gap: 10px;
-  overflow: auto;
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+}
+.right-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.right-head {
+  height: var(--topbar);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.right-tab {
+  margin-right: auto;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+}
+.right-menu {
+  position: absolute;
+  top: 42px;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #14161c;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+}
+.right-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 8px;
+  text-align: left;
+}
+.right-menu button.on, .right-menu button:hover { background: #1c2028; }
+.right-menu kbd { color: var(--muted-foreground); font: inherit; }
+.right-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.right-empty {
+  margin: 28vh 12px 0;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.right-stack { display: grid; gap: 8px; }
+.right-stack input, .side-chat input {
+  height: 32px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: #101218;
+  padding: 0 8px;
+}
+.right-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #d5d8de;
+}
+.right-frame {
+  width: 100%;
+  height: calc(100vh - 140px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+.terminal-drawer.embedded {
+  height: calc(100vh - 90px);
+  border-top: 0;
 }
 .panel-card {
   border: 1px solid var(--border);
