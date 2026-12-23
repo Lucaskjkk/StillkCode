@@ -14,7 +14,7 @@ pub fn catalog() -> Value {
         { "kind": "groq", "name": "Groq", "base_url": "https://api.groq.com/openai/v1", "protocol": "openai", "model": "llama-3.3-70b-versatile" },
         { "kind": "ollama", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "protocol": "openai", "model": "llama3.2" },
         { "kind": "gemini", "name": "Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "protocol": "openai", "model": "gemini-2.5-flash" },
-        { "kind": "custom", "name": "Personalizado", "base_url": "", "protocol": "openai", "model": "" }
+        { "kind": "custom", "name": "Custom", "base_url": "", "protocol": "openai", "model": "" }
     ])
 }
 
@@ -49,7 +49,7 @@ pub async fn check(provider: &ProviderAuth) -> Result<String> {
         .await
         .map_err(|_| EngineError::msg(format!("{} não respondeu", provider.name)))?;
     if response.status().is_success() {
-        Ok("conectado".into())
+        Ok("connected".into())
     } else {
         Err(EngineError::msg(format!(
             "{} recusou a verificação ({})",
