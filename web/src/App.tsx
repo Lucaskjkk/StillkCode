@@ -193,14 +193,17 @@ export default function App() {
     localStorage.setItem("stillk.panelWidth", String(panelWidth));
   }, [sidebarWidth, panelWidth]);
 
+  const panelAllowed = projectOpen && view === "chat";
+  const panelOpen = panel && panelAllowed;
+
   useEffect(() => {
     const onWindowResize = () => {
-      setSidebarWidth((width) => clampSidebar(width, panel ? panelWidth : 0));
+      setSidebarWidth((width) => clampSidebar(width, panelOpen ? panelWidth : 0));
       setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
     };
     window.addEventListener("resize", onWindowResize);
     return () => window.removeEventListener("resize", onWindowResize);
-  }, [panel, sidebar, panelWidth, sidebarWidth]);
+  }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
 
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
@@ -358,7 +361,7 @@ export default function App() {
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
+      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
       data-mode={mode}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
@@ -369,7 +372,7 @@ export default function App() {
             width={sidebarWidth}
             min={SIDEBAR_MIN}
             max={SIDEBAR_MAX}
-            onResize={(width) => setSidebarWidth(clampSidebar(width, panel ? panelWidth : 0))}
+            onResize={(width) => setSidebarWidth(clampSidebar(width, panelOpen ? panelWidth : 0))}
             onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
             onDrag={(active) => setResizing(active ? "sidebar" : null)}
           />
@@ -420,12 +423,16 @@ export default function App() {
           <button className="icon-btn" title="Providers" onClick={() => showView("providers")}>
             <Settings size={15} />
           </button>
-          <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
-            <GitBranch size={15} />
-          </button>
-          <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
-            <ChartNoAxesColumn size={15} />
-          </button>
+          {panelAllowed ? (
+            <>
+              <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
+                <GitBranch size={15} />
+              </button>
+              <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
+                <ChartNoAxesColumn size={15} />
+              </button>
+            </>
+          ) : null}
         </div>
       </aside>
 
@@ -459,9 +466,11 @@ export default function App() {
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title="Terminal">
               <TerminalSquare size={15} />
             </button>
-            <button className={`icon-btn ${panel ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
-              <PanelRight size={15} />
-            </button>
+            {panelAllowed ? (
+              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title="Painel">
+                <PanelRight size={15} />
+              </button>
+            ) : null}
           </div>
         </header>
         {error ? <div className="banner">{error}</div> : null}
@@ -557,7 +566,7 @@ export default function App() {
       </main>
 
       <aside className="panel">
-        {panel ? (
+        {panelOpen ? (
           <ResizeHandle
             side="panel"
             width={panelWidth}
