@@ -193,7 +193,7 @@ export default function App() {
     localStorage.setItem("stillk.panelWidth", String(panelWidth));
   }, [sidebarWidth, panelWidth]);
 
-  const panelAllowed = projectOpen && view === "chat";
+  const panelAllowed = view === "chat" && mode === "project";
   const panelOpen = panel && panelAllowed;
 
   useEffect(() => {
