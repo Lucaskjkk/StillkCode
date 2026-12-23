@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import Editor from "@monaco-editor/react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -85,6 +85,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
   const [panel, setPanel] = useState(() => window.innerWidth > 820);
+  const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebar(readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX), window.innerWidth > 820 ? PANEL_DEFAULT : 0));
+  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > 820 ? SIDEBAR_DEFAULT : 0));
+  const [resizing, setResizing] = useState<"sidebar" | "panel" | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
@@ -167,6 +170,20 @@ export default function App() {
     refreshGit();
     refreshSide();
   }, [projectOpen, view, panelTab]);
+
+  useEffect(() => {
+    localStorage.setItem("stillk.sidebarWidth", String(sidebarWidth));
+    localStorage.setItem("stillk.panelWidth", String(panelWidth));
+  }, [sidebarWidth, panelWidth]);
+
+  useEffect(() => {
+    const onWindowResize = () => {
+      setSidebarWidth((width) => clampSidebar(width, panel ? panelWidth : 0));
+      setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
+    };
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, [panel, sidebar, panelWidth, sidebarWidth]);
 
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
@@ -310,10 +327,22 @@ export default function App() {
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}`}
+      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panel ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
       data-mode={mode}
+      style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
       <aside className="sidebar">
+        {sidebar ? (
+          <ResizeHandle
+            side="sidebar"
+            width={sidebarWidth}
+            min={SIDEBAR_MIN}
+            max={SIDEBAR_MAX}
+            onResize={(width) => setSidebarWidth(clampSidebar(width, panel ? panelWidth : 0))}
+            onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+            onDrag={(active) => setResizing(active ? "sidebar" : null)}
+          />
+        ) : null}
         <div className="sidebar-top">
           <div className="brand">
             <img src="/mark.svg" alt="" />
@@ -491,6 +520,17 @@ export default function App() {
       </main>
 
       <aside className="panel">
+        {panel ? (
+          <ResizeHandle
+            side="panel"
+            width={panelWidth}
+            min={PANEL_MIN}
+            max={PANEL_MAX}
+            onResize={(width) => setPanelWidth(clampPanel(width, sidebar ? sidebarWidth : 0))}
+            onReset={() => setPanelWidth(PANEL_DEFAULT)}
+            onDrag={(active) => setResizing(active ? "panel" : null)}
+          />
+        ) : null}
           <RightPanel
             tab={panelTab}
             menu={panelMenu}
@@ -518,6 +558,119 @@ export default function App() {
         />
       ) : null}
     </div>
+  );
+}
+
+const SIDEBAR_DEFAULT = 280;
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 520;
+const PANEL_DEFAULT = 292;
+const PANEL_MIN = 220;
+const PANEL_MAX = 560;
+const CENTER_MIN = 320;
+
+function readStoredWidth(key: string, fallback: number, min: number, max: number) {
+  const raw = localStorage.getItem(key);
+  if (raw == null || raw === "") return fallback;
+  const stored = Number(raw);
+  if (!Number.isFinite(stored)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(stored)));
+}
+
+function clampSidebar(width: number, otherWidth: number) {
+  const overlay = window.innerWidth <= 820;
+  const reserved = overlay ? 0 : otherWidth;
+  const cap = overlay ? Math.floor(window.innerWidth * 0.86) : SIDEBAR_MAX;
+  const room = Math.max(SIDEBAR_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
+  return Math.min(SIDEBAR_MAX, cap, room, Math.max(SIDEBAR_MIN, Math.round(width)));
+}
+
+function clampPanel(width: number, otherWidth: number) {
+  const narrow = window.innerWidth <= 820;
+  const reserved = narrow ? 0 : otherWidth;
+  const center = narrow ? 160 : CENTER_MIN;
+  const room = Math.max(PANEL_MIN, window.innerWidth - reserved - center);
+  return Math.min(PANEL_MAX, room, Math.max(PANEL_MIN, Math.round(width)));
+}
+
+function ResizeHandle({
+  side,
+  width,
+  min,
+  max,
+  onResize,
+  onReset,
+  onDrag,
+}: {
+  side: "sidebar" | "panel";
+  width: number;
+  min: number;
+  max: number;
+  onResize: (width: number) => void;
+  onReset: () => void;
+  onDrag: (active: boolean) => void;
+}) {
+  const drag = useRef<{ x: number; width: number } | null>(null);
+
+  function apply(next: number) {
+    onResize(next);
+  }
+
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { x: event.clientX, width };
+    onDrag(true);
+    document.body.classList.add("resizing-panels");
+  }
+
+  function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!drag.current) return;
+    const delta = event.clientX - drag.current.x;
+    apply(side === "sidebar" ? drag.current.width + delta : drag.current.width - delta);
+  }
+
+  function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!drag.current) return;
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    onDrag(false);
+    document.body.classList.remove("resizing-panels");
+  }
+
+  return (
+    <div
+      className={`resize-handle ${side === "sidebar" ? "left" : "right"}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === "sidebar" ? "Redimensionar barra esquerda" : "Redimensionar barra direita"}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={width}
+      tabIndex={0}
+      title="Redimensionar"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onDoubleClick={onReset}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 32 : 12;
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          apply(side === "sidebar" ? width - step : width + step);
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          apply(side === "sidebar" ? width + step : width - step);
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          onReset();
+        }
+      }}
+    />
   );
 }
 
