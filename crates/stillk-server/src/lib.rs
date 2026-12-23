@@ -171,6 +171,9 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/dialog/folder", post(dialog_folder))
         .route("/api/repos/connect", post(connect_repo))
         .route("/api/repos/hosts", get(list_repo_hosts).post(connect_repo_host))
+        .route("/api/repos/pulls", get(list_repo_pulls))
+        .route("/api/repos/issues", get(list_repo_issues))
+        .route("/api/providers/usage", get(provider_usage))
         .route("/api/repos/hosts/{id}/repos", get(list_host_repos))
         .route("/api/repos/hosts/{id}/delete", post(delete_repo_host))
         .route("/api/projects", get(list_projects).post(create_project))
@@ -542,6 +545,78 @@ async fn connect_repo(
 async fn list_repo_hosts(State(state): State<AppState>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.list_repo_hosts()?)))
+}
+
+async fn list_repo_pulls(State(state): State<AppState>) -> ApiResult<Value> {
+    list_repo_activity(state, true).await
+}
+
+async fn list_repo_issues(State(state): State<AppState>) -> ApiResult<Value> {
+    list_repo_activity(state, false).await
+}
+
+async fn list_repo_activity(state: AppState, pulls: bool) -> ApiResult<Value> {
+    let hosts = {
+        let guard = state.inner.lock();
+        guard.store.list_repo_host_auth()?
+    };
+    if hosts.is_empty() {
+        return Ok(Json(json!({ "configured": false, "items": [] })));
+    }
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+    for host in hosts {
+        let result = if pulls {
+            repos::list_pulls(&host).await
+        } else {
+            repos::list_issues(&host).await
+        };
+        match result {
+            Ok(found) => items.extend(found),
+            Err(err) => errors.push(format!("{}: {err}", host.name)),
+        }
+    }
+    Ok(Json(json!({ "configured": true, "items": items, "errors": errors })))
+}
+
+async fn provider_usage(State(state): State<AppState>) -> ApiResult<Value> {
+    let (rows, auths) = {
+        let guard = state.inner.lock();
+        (guard.store.list_provider_usage()?, guard.store.enabled_provider_auth()?)
+    };
+    let mut remote = std::collections::HashMap::new();
+    for auth in auths {
+        if let Some(found) = providers::remote_usage(&auth).await {
+            remote.insert(auth.id, found);
+        }
+    }
+    let total_tokens: i64 = rows.iter().map(|(_, tokens, _, _)| *tokens).sum();
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(provider, tokens, limit, remaining)| {
+            let percent = if let Some((used, quota)) = remote.get(&provider.id) {
+                ((*used as f64 / *quota as f64) * 100.0).round().clamp(0.0, 100.0) as i64
+            } else if let (Some(limit), Some(remaining)) = (limit, remaining) {
+                if limit > 0 {
+                    (((limit - remaining).max(0) as f64 / limit as f64) * 100.0).round() as i64
+                } else {
+                    0
+                }
+            } else if total_tokens > 0 {
+                ((tokens as f64 / total_tokens as f64) * 100.0).round() as i64
+            } else {
+                0
+            };
+            json!({
+                "id": provider.id,
+                "kind": provider.kind,
+                "name": provider.name,
+                "tokens": tokens,
+                "percent": percent,
+            })
+        })
+        .collect();
+    Ok(Json(json!(items)))
 }
 
 #[derive(Deserialize)]
@@ -1328,8 +1403,15 @@ async fn post_chat_message(
         (provider.name.clone(), provider)
     };
     let prompt = format!("[modelo: {model}] {text}");
-    let answer = providers::complete(&provider, &prompt).await?;
+    let completion = providers::complete(&provider, &prompt).await?;
+    let answer = completion.text;
     let guard = state.inner.lock();
+    let _ = guard.store.record_provider_usage(
+        &provider.id,
+        completion.tokens,
+        completion.limit,
+        completion.remaining,
+    );
     let assistant = guard.store.add_message(&id, "assistant", &answer)?;
     let chat = guard.store.get_chat(&id)?;
     let messages = guard.store.list_messages(&id)?;

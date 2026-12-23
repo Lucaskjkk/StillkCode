@@ -220,6 +220,271 @@ pub async fn list_repos(host: &RepoHostAuth) -> Result<Vec<RemoteRepo>> {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RepoItem {
+    pub id: String,
+    pub title: String,
+    pub number: i64,
+    pub state: String,
+    pub url: String,
+    pub repo: String,
+    pub host: String,
+    pub kind: String,
+    pub author: String,
+    pub updated_at: String,
+}
+
+pub async fn list_pulls(host: &RepoHostAuth) -> Result<Vec<RepoItem>> {
+    list_items(host, true).await
+}
+
+pub async fn list_issues(host: &RepoHostAuth) -> Result<Vec<RepoItem>> {
+    list_items(host, false).await
+}
+
+async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
+    let client = client()?;
+    let base = host.base_url.trim_end_matches('/');
+    match host.kind.as_str() {
+        "github" => {
+            let query = if pulls {
+                format!("is:pr author:{}", host.account)
+            } else {
+                format!("is:issue involves:{}", host.account)
+            };
+            let body = get_json(
+                &client,
+                &format!("{base}/search/issues?q={}&per_page=50&sort=updated", urlencoding_token(&query)),
+                &host.token,
+                "github",
+            )
+            .await?;
+            Ok(body
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| github_item(item, host))
+                .collect())
+        }
+        "gitlab" => {
+            let path = if pulls { "merge_requests" } else { "issues" };
+            let scope = if pulls { "created_by_me" } else { "all" };
+            let body = get_json(
+                &client,
+                &format!("{base}/api/v4/{path}?scope={scope}&per_page=50&order_by=updated_at"),
+                &host.token,
+                "gitlab",
+            )
+            .await?;
+            Ok(body
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    Some(RepoItem {
+                        id: item.get("id")?.to_string(),
+                        title: item.get("title")?.as_str()?.to_string(),
+                        number: item.get("iid").and_then(Value::as_i64).unwrap_or(0),
+                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+                        url: item.get("web_url").and_then(Value::as_str).unwrap_or("").to_string(),
+                        repo: item
+                            .get("references")
+                            .and_then(|value| value.get("full"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        host: host.name.clone(),
+                        kind: host.kind.clone(),
+                        author: item
+                            .pointer("/author/username")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        updated_at: item.get("updated_at").and_then(Value::as_str).unwrap_or("").to_string(),
+                    })
+                })
+                .collect())
+        }
+        "bitbucket" if pulls => {
+            let account = urlencoding_token(&host.account);
+            let body = get_json(
+                &client,
+                &format!(
+                    "{base}/pullrequests/{account}?pagelen=50&state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED"
+                ),
+                &host.token,
+                "bitbucket",
+            )
+            .await?;
+            Ok(body
+                .get("values")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let title = item.get("title")?.as_str()?.to_string();
+                    let number = item.get("id").and_then(Value::as_i64).unwrap_or(0);
+                    let repo = item
+                        .pointer("/destination/repository/full_name")
+                        .or_else(|| item.pointer("/source/repository/full_name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    Some(RepoItem {
+                        id: format!("{repo}:{number}"),
+                        title,
+                        number,
+                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+                        url: item
+                            .pointer("/links/html/href")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        repo,
+                        host: host.name.clone(),
+                        kind: host.kind.clone(),
+                        author: item
+                            .pointer("/author/display_name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        updated_at: item
+                            .get("updated_on")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect())
+        }
+        "bitbucket" => {
+            let repos = list_repos(host).await?;
+            let mut items = Vec::new();
+            for repo in repos.into_iter().take(12) {
+                let Ok(body) = get_json(
+                    &client,
+                    &format!("{base}/repositories/{}/issues?pagelen=20", repo.full_name),
+                    &host.token,
+                    "bitbucket",
+                )
+                .await
+                else {
+                    continue;
+                };
+                for item in body.get("values").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(title) = item.get("title").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    items.push(RepoItem {
+                        id: format!("{}:{}", repo.full_name, item.get("id").map(|value| value.to_string()).unwrap_or_default()),
+                        title: title.to_string(),
+                        number: item.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+                        url: item
+                            .pointer("/links/html/href")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        repo: repo.full_name.clone(),
+                        host: host.name.clone(),
+                        kind: host.kind.clone(),
+                        author: item
+                            .pointer("/author/display_name")
+                            .or_else(|| item.pointer("/reporter/display_name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        updated_at: item
+                            .get("updated_on")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    });
+                }
+            }
+            Ok(items)
+        }
+        "azure" if pulls => {
+            let repos = list_repos(host).await?;
+            let mut items = Vec::new();
+            for repo in repos.into_iter().take(12) {
+                let Some((project, name)) = repo.full_name.split_once('/') else {
+                    continue;
+                };
+                let Ok(body) = get_json(
+                    &client,
+                    &format!(
+                        "{base}/{project}/_apis/git/repositories/{name}/pullrequests?searchCriteria.status=all&api-version=7.1"
+                    ),
+                    &host.token,
+                    "azure",
+                )
+                .await
+                else {
+                    continue;
+                };
+                for item in body.get("value").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(title) = item.get("title").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let number = item.get("pullRequestId").and_then(Value::as_i64).unwrap_or(0);
+                    items.push(RepoItem {
+                        id: format!("{}:{number}", repo.full_name),
+                        title: title.to_string(),
+                        number,
+                        state: item.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+                        url: item.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
+                        repo: repo.full_name.clone(),
+                        host: host.name.clone(),
+                        kind: host.kind.clone(),
+                        author: item
+                            .pointer("/createdBy/displayName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        updated_at: item
+                            .get("creationDate")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    });
+                }
+            }
+            Ok(items)
+        }
+        "azure" => Ok(Vec::new()),
+        _ => Err(EngineError::msg("tipo de repositório não suportado")),
+    }
+}
+
+fn github_item(item: &Value, host: &RepoHostAuth) -> Option<RepoItem> {
+    let url = item.get("html_url").and_then(Value::as_str).unwrap_or("").to_string();
+    let repo = url
+        .trim_start_matches("https://github.com/")
+        .split("/pull/")
+        .next()
+        .and_then(|value| value.split("/issues/").next())
+        .unwrap_or("")
+        .to_string();
+    Some(RepoItem {
+        id: item.get("id")?.to_string(),
+        title: item.get("title")?.as_str()?.to_string(),
+        number: item.get("number").and_then(Value::as_i64).unwrap_or(0),
+        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+        url,
+        repo,
+        host: host.name.clone(),
+        kind: host.kind.clone(),
+        author: item
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        updated_at: item.get("updated_at").and_then(Value::as_str).unwrap_or("").to_string(),
+    })
+}
+
 pub fn authenticated_clone_url(kind: &str, clone_url: &str, token: &str) -> String {
     if token.is_empty() || !clone_url.starts_with("https://") {
         return clone_url.to_string();

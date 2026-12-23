@@ -5,9 +5,9 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
   ArrowUp,
-  ChartNoAxesColumn,
+  CircleDot,
   FolderGit2,
-  GitBranch,
+  GitPullRequest,
   ListFilter,
   Mic,
   PanelLeft,
@@ -34,7 +34,20 @@ import {
 import { api, type FileNode, type Table } from "./api";
 import { ProviderLogo, RepoLogo } from "./logos";
 
-type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers";
+type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
+type RepoActivity = {
+  id: string;
+  title: string;
+  number: number;
+  state: string;
+  url: string;
+  repo: string;
+  host: string;
+  kind: string;
+  author: string;
+  updated_at: string;
+};
+type ProviderUsage = { id: string; kind: string; name: string; tokens: number; percent: number };
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
@@ -108,6 +121,7 @@ export default function App() {
   const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const [panelMenu, setPanelMenu] = useState(false);
   const [repoPopup, setRepoPopup] = useState(false);
+  const [activityTick, setActivityTick] = useState(0);
   const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -122,6 +136,7 @@ export default function App() {
   const [channelDetail, setChannelDetail] = useState("");
   const [busy, setBusy] = useState(false);
   const [providers, setProviders] = useState<ProviderItem[]>([]);
+  const [usage, setUsage] = useState<ProviderUsage[]>([]);
 
   async function refreshGit() {
     if (!projectOpen) return;
@@ -139,6 +154,7 @@ export default function App() {
   async function refreshProviders() {
     try {
       setProviders(await api<ProviderItem[]>("/api/providers"));
+      setUsage(await api<ProviderUsage[]>("/api/providers/usage"));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -316,6 +332,7 @@ export default function App() {
       });
       setMessages(result.messages);
       await refreshChats();
+      await refreshProviders();
       if (mode === "training") await refreshSide();
     } catch (err) {
       setError((err as Error).message);
@@ -423,16 +440,28 @@ export default function App() {
           <button className="icon-btn" title="Providers" onClick={() => showView("providers")}>
             <Settings size={15} />
           </button>
-          {panelAllowed ? (
-            <>
-              <button className="icon-btn" title="Diff" onClick={() => { setPanel(true); setPanelTab("diff"); }}>
-                <GitBranch size={15} />
-              </button>
-              <button className="icon-btn" title="Arquivos" onClick={() => { setPanel(true); setPanelTab("files"); }}>
-                <ChartNoAxesColumn size={15} />
-              </button>
-            </>
-          ) : null}
+          <button className={`icon-btn ${view === "pulls" ? "on" : ""}`} title="Pull requests" onClick={() => showView("pulls")}>
+            <GitPullRequest size={15} />
+          </button>
+          <button className={`icon-btn ${view === "issues" ? "on" : ""}`} title="Issues" onClick={() => showView("issues")}>
+            <CircleDot size={15} />
+          </button>
+          <div className="usage-strip" aria-label="Uso dos provedores">
+            {usage.map((item) => (
+              <span key={item.id} className="usage-ring" title={`${item.name}: ${item.percent}%`}>
+                <svg viewBox="0 0 36 36" aria-hidden="true">
+                  <circle cx="18" cy="18" r="15" />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="15"
+                    style={{ strokeDasharray: `${Math.max(0, Math.min(100, item.percent)) * 0.942} 94.2` }}
+                  />
+                </svg>
+                <ProviderLogo kind={item.kind} />
+              </span>
+            ))}
+          </div>
         </div>
       </aside>
 
@@ -445,7 +474,7 @@ export default function App() {
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
             <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{view === "chat" ? modeInfo.label : view === "providers" ? "Providers" : view}</b>
+            <b>{view === "chat" ? modeInfo.label : view === "providers" ? "Providers" : view === "pulls" ? "Pull requests" : view === "issues" ? "Issues" : view}</b>
           </div>
           <div className="top-actions">
             {projectOpen ? (
@@ -550,6 +579,8 @@ export default function App() {
           {view === "experiments" ? <ExperimentView onError={setError} /> : null}
           {view === "registry" ? <RegistryView onError={setError} /> : null}
           {view === "pipelines" ? <PipelineView onError={setError} /> : null}
+          {view === "pulls" ? <ActivityView kind="pulls" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
+          {view === "issues" ? <ActivityView kind="issues" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
           {view === "providers" ? (
             <ProviderView
               providers={providers}
@@ -598,7 +629,10 @@ export default function App() {
 
       {repoPopup ? (
         <RepoPopup
-          onClose={() => setRepoPopup(false)}
+          onClose={() => {
+            setRepoPopup(false);
+            setActivityTick((value) => value + 1);
+          }}
           onError={setError}
           onConnect={connectRepo}
         />
@@ -1085,6 +1119,72 @@ function ProviderView({
         </div>
       </div>
     </section>
+  );
+}
+
+function ActivityView({
+  kind,
+  refreshKey,
+  onConfigure,
+  onError,
+}: {
+  kind: "pulls" | "issues";
+  refreshKey: number;
+  onConfigure: () => void;
+  onError: (value: string) => void;
+}) {
+  const [configured, setConfigured] = useState(true);
+  const [items, setItems] = useState<RepoActivity[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [busy, setBusy] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setBusy(true);
+    api<{ configured: boolean; items: RepoActivity[]; errors?: string[] }>(kind === "pulls" ? "/api/repos/pulls" : "/api/repos/issues")
+      .then((data) => {
+        if (!active) return;
+        setConfigured(data.configured);
+        setItems(data.items || []);
+        setErrors(data.errors || []);
+      })
+      .catch((err: Error) => onError(err.message))
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [kind, onError, refreshKey]);
+
+  return (
+    <div className="page activity-page">
+      <div className="activity-head">
+        <h2>{kind === "pulls" ? "Pull requests" : "Issues"}</h2>
+      </div>
+      {busy ? <p className="muted">Carregando…</p> : null}
+      {!busy && !configured ? (
+        <div className="activity-empty">
+          <p>Nenhum ambiente configurado. Conecte GitHub, Bitbucket ou outro serviço para ver {kind === "pulls" ? "os pull requests" : "as issues"}.</p>
+          <button className="chip" onClick={onConfigure}>Configurar ambiente</button>
+        </div>
+      ) : null}
+      {!busy && configured && items.length === 0 ? (
+        <p className="muted">{kind === "pulls" ? "Nenhum pull request encontrado." : "Nenhuma issue encontrada."}</p>
+      ) : null}
+      {errors.map((item) => <p key={item} className="muted">{item}</p>)}
+      <div className="activity-list">
+        {items.map((item) => (
+          <a key={item.id} className="activity-row" href={item.url} target="_blank" rel="noreferrer">
+            <RepoLogo kind={item.kind || "github"} />
+            <span>
+              <strong>{item.title}</strong>
+              <small>{item.repo || item.host} · #{item.number} · {item.state}{item.author ? ` · ${item.author}` : ""}</small>
+            </span>
+          </a>
+        ))}
+      </div>
+    </div>
   );
 }
 
