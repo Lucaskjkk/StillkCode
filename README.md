@@ -2,6 +2,8 @@
 
 ADE open source para machine learning. O motor do sistema é Rust; a interface é TypeScript. O produto instalável é um app desktop.
 
+O arquivo [llms.txt](./llms.txt) descreve o projeto para assistentes e agentes.
+
 StillkCode é um projeto independente. A ideia de ADE — um servidor dono do workspace, com clientes que controlam arquivos, terminal e Git — segue o modelo publicado pelo [T3 Code](https://github.com/pingdotgg/t3code). Este repositório não é afiliado nem endossado por T3 Tools, Inc. Veja [NOTICE.md](./NOTICE.md).
 
 ## Módulos

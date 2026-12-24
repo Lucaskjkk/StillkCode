@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node -e \"require('fs').copyFileSync('../llms.txt','public/llms.txt')\"",
     "dev": "vite",
+    "prebuild": "node -e \"require('fs').copyFileSync('../llms.txt','public/llms.txt')\"",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
