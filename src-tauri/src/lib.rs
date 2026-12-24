@@ -109,8 +109,13 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
 }
 
 fn free_port() -> anyhow::Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    Ok(listener.local_addr()?.port())
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        if !(7430..=7440).contains(&port) {
+            return Ok(port);
+        }
+    }
 }
 
 fn wait_until_ready(port: u16) -> anyhow::Result<()> {
