@@ -1,6 +1,7 @@
 /target
 /web/node_modules
 /web/dist
+/web/public/llms.txt
 /node_modules
 /.stillk
 **/.venv
