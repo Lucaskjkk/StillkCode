@@ -526,8 +526,8 @@ async fn get_json(
 ) -> Result<Value> {
     let mut request = client.get(url);
     request = match kind {
-        "gitlab" => request.header("PRIVATE-TOKEN", token),
-        "azure" => request.basic_auth("", Some(token)),
+        "gitlab" => request.header("PRIVATE-TOKEN", token).bearer_auth(token),
+        "azure" => request.bearer_auth(token),
         "bitbucket" if token.contains(':') => {
             let (user, pass) = token.split_once(':').unwrap_or(("", token));
             request.basic_auth(user, Some(pass))
@@ -538,8 +538,18 @@ async fn get_json(
         .send()
         .await
         .map_err(|_| EngineError::msg("falha ao conectar no serviço de repositório"))?;
-    let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let mut status = response.status();
+    let mut body: Value = response.json().await.unwrap_or(Value::Null);
+    if kind == "azure" && status.as_u16() == 401 {
+        let retry = client
+            .get(url)
+            .basic_auth("", Some(token))
+            .send()
+            .await
+            .map_err(|_| EngineError::msg("falha ao conectar no serviço de repositório"))?;
+        status = retry.status();
+        body = retry.json().await.unwrap_or(Value::Null);
+    }
     if !status.is_success() {
         let detail = body
             .get("message")

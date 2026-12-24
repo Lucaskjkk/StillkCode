@@ -1238,34 +1238,63 @@ function RepoPopup({
     { kind: "url", name: t("gitUrl"), hint: t("gitUrlHint") },
   ];
   const [kind, setKind] = useState("github");
-  const [token, setToken] = useState("");
   const [org, setOrg] = useState("");
   const [url, setUrl] = useState("");
   const [saved, setSaved] = useState<RepoHost[]>([]);
   const [repos, setRepos] = useState<RemoteRepo[]>([]);
   const [hostId, setHostId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [authId, setAuthId] = useState("");
+  const selected = hosts.find((item) => item.kind === kind);
 
   useEffect(() => {
     api<RepoHost[]>("/api/repos/hosts").then(setSaved).catch((err: Error) => onError(err.message));
   }, [onError]);
 
+  useEffect(() => {
+    if (!authId) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api<{ status: string; error: string; host?: RepoHost | null }>(`/api/repos/oauth/${authId}`)
+        .then(async (session) => {
+          if (cancelled || session.status === "pending") return;
+          window.clearInterval(timer);
+          setAuthId("");
+          setBusy(false);
+          if (session.status !== "done" || !session.host) {
+            onError(session.error || "autorização cancelada");
+            return;
+          }
+          setHostId(session.host.id);
+          setSaved(await api<RepoHost[]>("/api/repos/hosts"));
+          setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${session.host.id}/repos`));
+        })
+        .catch((err: Error) => {
+          if (cancelled) return;
+          window.clearInterval(timer);
+          setAuthId("");
+          setBusy(false);
+          onError(err.message);
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [authId, onError]);
+
   async function connectHost() {
     setBusy(true);
     try {
       const base = kind === "azure" ? `https://dev.azure.com/${org.trim()}` : undefined;
-      const host = await api<RepoHost>("/api/repos/hosts", {
+      const session = await api<{ id: string }>("/api/repos/oauth/start", {
         method: "POST",
-        body: JSON.stringify({ kind, token, base_url: base, name: hosts.find((item) => item.kind === kind)?.name }),
+        body: JSON.stringify({ kind, base_url: base, name: selected?.name }),
       });
-      setToken("");
-      setHostId(host.id);
-      setSaved(await api<RepoHost[]>("/api/repos/hosts"));
-      setRepos(await api<RemoteRepo[]>(`/api/repos/hosts/${host.id}/repos`));
+      setAuthId(session.id);
     } catch (err) {
-      onError((err as Error).message);
-    } finally {
       setBusy(false);
+      onError((err as Error).message);
     }
   }
 
@@ -1304,8 +1333,9 @@ function RepoPopup({
         ) : (
           <>
             {kind === "azure" ? <input value={org} onChange={(event) => setOrg(event.target.value)} placeholder={t("organization")} /> : null}
-            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder={t("accessToken")} />
-            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? t("connecting") : t("connectAndList")}</button>
+            <p className="muted">{t("authorizeHint")}</p>
+            <button className="solid" disabled={busy} onClick={connectHost}>{busy ? t("waitingAuth", { name: selected?.name || kind }) : t("authorizeAndList")}</button>
+            {authId ? <button className="ghost" onClick={() => api(`/api/repos/oauth/${authId}/open`, { method: "POST" }).catch((err: Error) => onError(err.message))}>{t("openAgain", { name: selected?.name || kind })}</button> : null}
           </>
         )}
         {saved.length ? (

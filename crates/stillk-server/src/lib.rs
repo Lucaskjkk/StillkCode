@@ -1,7 +1,9 @@
+mod oauth;
 mod providers;
 mod repos;
 mod terminal;
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -64,15 +66,17 @@ impl From<Args> for ServerConfig {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     inner: Arc<Mutex<Inner>>,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     data_dir: PathBuf,
     workspace: PathBuf,
     store: Store,
     base_url: String,
+    oauth_base: String,
+    oauth: HashMap<String, oauth::Session>,
 }
 
 struct ApiError(EngineError);
@@ -117,12 +121,15 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     seed_sample(&workspace, &store)?;
     projects::open_existing(&store, &workspace)?;
 
+    let oauth_port = bind_oauth_port(&data_dir).await?;
     let state = AppState {
         inner: Arc::new(Mutex::new(Inner {
             data_dir,
             workspace,
             store,
             base_url: format!("http://{}:{}", config.host, config.port),
+            oauth_base: format!("http://127.0.0.1:{oauth_port}"),
+            oauth: HashMap::new(),
         })),
     };
 
@@ -171,6 +178,12 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/dialog/folder", post(dialog_folder))
         .route("/api/repos/connect", post(connect_repo))
         .route("/api/repos/hosts", get(list_repo_hosts).post(connect_repo_host))
+        .route("/api/repos/oauth/start", post(start_repo_oauth))
+        .route("/api/repos/oauth/{id}", get(repo_oauth_status))
+        .route("/api/repos/oauth/{id}/open", post(open_repo_oauth))
+        .route("/oauth/github/begin", get(oauth::github_begin))
+        .route("/oauth/github/manifest", get(oauth::github_manifest))
+        .route("/oauth/github/callback", get(oauth::github_callback))
         .route("/api/repos/pulls", get(list_repo_pulls))
         .route("/api/repos/issues", get(list_repo_issues))
         .route("/api/providers/usage", get(provider_usage))
@@ -237,7 +250,7 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/train/sample", post(train_sample))
         .route("/api/terminal", get(terminal_ws))
         .layer(CorsLayer::permissive())
-        .with_state(state);
+        .with_state(state.clone());
 
     if index.exists() {
         app = app.fallback_service(
@@ -245,11 +258,35 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         );
     }
 
+    let oauth_app = Router::new()
+        .route("/oauth/github/begin", get(oauth::github_begin))
+        .route("/oauth/github/manifest", get(oauth::github_manifest))
+        .route("/oauth/github/callback", get(oauth::github_callback))
+        .with_state(state.clone());
+    let oauth_addr: SocketAddr = format!("127.0.0.1:{oauth_port}").parse()?;
+    let oauth_listener = tokio::net::TcpListener::bind(oauth_addr).await?;
+    tokio::spawn(async move {
+        if let Err(error) = axum::serve(oauth_listener, oauth_app).await {
+            tracing::error!("StillkCode oauth: {error}");
+        }
+    });
+
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     tracing::info!("StillkCode em http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+async fn bind_oauth_port(data_dir: &Path) -> anyhow::Result<u16> {
+    let preferred = oauth::choose_oauth_port(data_dir);
+    for port in preferred..preferred.saturating_add(10) {
+        if tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_ok() {
+            oauth::save_oauth_port(data_dir, port);
+            return Ok(port);
+        }
+    }
+    anyhow::bail!("não foi possível abrir a porta de autorização")
 }
 
 fn default_data_dir() -> PathBuf {
@@ -523,10 +560,14 @@ async fn connect_repo(
     if public_url.is_empty() {
         return Err(EngineError::msg("informe a URL do repositório").into());
     }
+    let host = if let Some(host_id) = body.host_id.as_deref() {
+        Some(fresh_repo_host(&state, host_id).await?)
+    } else {
+        None
+    };
     let (data_dir, clone_url) = {
         let guard = state.inner.lock();
-        let clone_url = if let Some(host_id) = body.host_id.as_deref() {
-            let host = guard.store.repo_host_auth(host_id)?;
+        let clone_url = if let Some(host) = host.as_ref() {
             repos::authenticated_clone_url(&host.kind, &public_url, &host.token)
         } else {
             public_url.clone()
@@ -556,10 +597,7 @@ async fn list_repo_issues(State(state): State<AppState>) -> ApiResult<Value> {
 }
 
 async fn list_repo_activity(state: AppState, pulls: bool) -> ApiResult<Value> {
-    let hosts = {
-        let guard = state.inner.lock();
-        guard.store.list_repo_host_auth()?
-    };
+    let hosts = fresh_repo_hosts(&state).await?;
     if hosts.is_empty() {
         return Ok(Json(json!({ "configured": false, "items": [] })));
     }
@@ -661,14 +699,161 @@ async fn connect_repo_host(
     )?)))
 }
 
+#[derive(Deserialize)]
+struct RepoOAuthStart {
+    kind: String,
+    base_url: Option<String>,
+    name: Option<String>,
+}
+
+async fn start_repo_oauth(
+    State(state): State<AppState>,
+    Json(body): Json<RepoOAuthStart>,
+) -> ApiResult<Value> {
+    let kind = body.kind.trim().to_string();
+    if !matches!(kind.as_str(), "github" | "gitlab" | "bitbucket" | "azure") {
+        return Err(EngineError::msg("tipo de repositório não suportado").into());
+    }
+    let base_url = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| repos::default_base(&kind))
+        .trim_end_matches('/')
+        .to_string();
+    if kind == "azure" && (base_url.is_empty() || base_url == "https://dev.azure.com") {
+        return Err(EngineError::msg("informe a organização").into());
+    }
+    if base_url.is_empty() {
+        return Err(EngineError::msg("informe a URL do serviço").into());
+    }
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(kind.as_str())
+        .to_string();
+    let oauth_base = state.inner.lock().oauth_base.clone();
+    let session_id = {
+        let mut session = oauth::new_session(&kind, &name, &base_url, String::new());
+        session.authorize_url = if kind == "github" {
+            oauth::github_begin_url(&oauth_base, &session.id)
+        } else {
+            provider_login_url(&kind, &base_url)
+        };
+        let id = session.id.clone();
+        state.inner.lock().oauth.insert(id.clone(), session);
+        id
+    };
+    let authorize_url = state
+        .inner
+        .lock()
+        .oauth
+        .get(&session_id)
+        .map(|session| session.authorize_url.clone())
+        .unwrap_or_default();
+    oauth::open_browser(&authorize_url)?;
+    if kind != "github" {
+        oauth::spawn_credential_login(state.clone(), session_id.clone());
+    }
+    let guard = state.inner.lock();
+    let session = guard
+        .oauth
+        .get(&session_id)
+        .ok_or_else(|| EngineError::msg("autorização cancelada"))?;
+    Ok(Json(oauth::session_json(session)))
+}
+
+async fn repo_oauth_status(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let session = guard
+        .oauth
+        .get(&id)
+        .ok_or_else(|| EngineError::msg("autorização cancelada"))?;
+    Ok(Json(oauth::session_json(session)))
+}
+
+async fn open_repo_oauth(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
+    let url = {
+        let guard = state.inner.lock();
+        guard
+            .oauth
+            .get(&id)
+            .map(|session| session.authorize_url.clone())
+            .ok_or_else(|| EngineError::msg("autorização cancelada"))?
+    };
+    oauth::open_browser(&url)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn provider_login_url(kind: &str, base_url: &str) -> String {
+    match kind {
+        "gitlab" => format!("{}/users/sign_in", base_url.trim_end_matches('/')),
+        "bitbucket" => "https://bitbucket.org/account/signin/".into(),
+        "azure" => format!("{}/", base_url.trim_end_matches('/')),
+        _ => "https://github.com/login".into(),
+    }
+}
+
+async fn fresh_repo_host(
+    state: &AppState,
+    id: &str,
+) -> std::result::Result<stillk_engine::store::RepoHostAuth, ApiError> {
+    let (mut host, app) = {
+        let guard = state.inner.lock();
+        (
+            guard.store.repo_host_auth(id)?,
+            guard.store.repo_oauth_app("github")?,
+        )
+    };
+    let store_state = state.clone();
+    oauth::refresh_host_if_needed(
+        move |host_id, token, refresh, expires| {
+            store_state
+                .inner
+                .lock()
+                .store
+                .save_repo_host_tokens(host_id, token, refresh, expires)
+        },
+        app,
+        &mut host,
+    )
+    .await?;
+    Ok(host)
+}
+
+async fn fresh_repo_hosts(
+    state: &AppState,
+) -> std::result::Result<Vec<stillk_engine::store::RepoHostAuth>, ApiError> {
+    let ids = {
+        let guard = state.inner.lock();
+        guard
+            .store
+            .list_repo_host_auth()?
+            .into_iter()
+            .map(|host| host.id)
+            .collect::<Vec<_>>()
+    };
+    let mut hosts = Vec::new();
+    for id in ids {
+        hosts.push(fresh_repo_host(state, &id).await?);
+    }
+    Ok(hosts)
+}
+
 async fn list_host_repos(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Value> {
-    let host = {
-        let guard = state.inner.lock();
-        guard.store.repo_host_auth(&id)?
-    };
+    let host = fresh_repo_host(&state, &id).await?;
     Ok(Json(json!(repos::list_repos(&host).await?)))
 }
 

@@ -182,7 +182,17 @@ CREATE TABLE IF NOT EXISTS repo_hosts (
   base_url TEXT NOT NULL,
   token TEXT NOT NULL,
   account TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  refresh_token TEXT NOT NULL DEFAULT '',
+  token_expires_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS repo_oauth_apps (
+  kind TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_secret TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  callback_base TEXT NOT NULL
 );
 "#;
 
@@ -262,6 +272,17 @@ pub struct RepoHostAuth {
     pub base_url: String,
     pub token: String,
     pub account: String,
+    pub refresh_token: String,
+    pub token_expires_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RepoOAuthApp {
+    pub kind: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub slug: String,
+    pub callback_base: String,
 }
 
 #[derive(Debug, Clone)]
@@ -421,6 +442,23 @@ impl Store {
         );
         let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_limit INTEGER", []);
         let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_remaining INTEGER", []);
+        let _ = conn.execute(
+            "ALTER TABLE repo_hosts ADD COLUMN refresh_token TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE repo_hosts ADD COLUMN token_expires_at INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS repo_oauth_apps (
+              kind TEXT PRIMARY KEY,
+              client_id TEXT NOT NULL,
+              client_secret TEXT NOT NULL,
+              slug TEXT NOT NULL,
+              callback_base TEXT NOT NULL
+            );",
+        )?;
         Ok(Self { conn })
     }
 
@@ -1498,7 +1536,7 @@ impl Store {
 
     pub fn list_repo_host_auth(&self) -> Result<Vec<RepoHostAuth>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, name, base_url, token, account FROM repo_hosts ORDER BY created_at DESC",
+            "SELECT id, kind, name, base_url, token, account, refresh_token, token_expires_at FROM repo_hosts ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(RepoHostAuth {
@@ -1508,6 +1546,8 @@ impl Store {
                 base_url: row.get(3)?,
                 token: row.get(4)?,
                 account: row.get(5)?,
+                refresh_token: row.get(6)?,
+                token_expires_at: row.get(7)?,
             })
         })?;
         Ok(rows.filter_map(|row| row.ok()).collect())
@@ -1535,7 +1575,7 @@ impl Store {
     pub fn repo_host_auth(&self, id: &str) -> Result<RepoHostAuth> {
         self.conn
             .query_row(
-                "SELECT id, kind, name, base_url, token, account FROM repo_hosts WHERE id = ?1",
+                "SELECT id, kind, name, base_url, token, account, refresh_token, token_expires_at FROM repo_hosts WHERE id = ?1",
                 params![id],
                 |row| {
                     Ok(RepoHostAuth {
@@ -1545,6 +1585,8 @@ impl Store {
                         base_url: row.get(3)?,
                         token: row.get(4)?,
                         account: row.get(5)?,
+                        refresh_token: row.get(6)?,
+                        token_expires_at: row.get(7)?,
                     })
                 },
             )
@@ -1591,6 +1633,71 @@ impl Store {
             return Err(EngineError::msg("conexão de repositório não encontrada"));
         }
         Ok(())
+    }
+
+    pub fn save_repo_host_tokens(
+        &self,
+        id: &str,
+        token: &str,
+        refresh_token: &str,
+        token_expires_at: i64,
+    ) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE repo_hosts SET token = ?1, refresh_token = ?2, token_expires_at = ?3 WHERE id = ?4",
+            params![token, refresh_token, token_expires_at, id],
+        )?;
+        if changed == 0 {
+            return Err(EngineError::msg("conexão de repositório não encontrada"));
+        }
+        Ok(())
+    }
+
+    pub fn repo_oauth_app(&self, kind: &str) -> Result<Option<RepoOAuthApp>> {
+        self.conn
+            .query_row(
+                "SELECT kind, client_id, client_secret, slug, callback_base FROM repo_oauth_apps WHERE kind = ?1",
+                params![kind],
+                |row| {
+                    Ok(RepoOAuthApp {
+                        kind: row.get(0)?,
+                        client_id: row.get(1)?,
+                        client_secret: row.get(2)?,
+                        slug: row.get(3)?,
+                        callback_base: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn save_repo_oauth_app(&self, app: &RepoOAuthApp) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO repo_oauth_apps (kind, client_id, client_secret, slug, callback_base)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(kind) DO UPDATE SET
+               client_id = excluded.client_id,
+               client_secret = excluded.client_secret,
+               slug = excluded.slug,
+               callback_base = excluded.callback_base",
+            params![
+                app.kind,
+                app.client_id,
+                app.client_secret,
+                app.slug,
+                app.callback_base
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_repo_host_kind(&self, kind: &str) -> Result<bool> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM repo_hosts WHERE kind = ?1",
+            params![kind],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
     }
 }
 
