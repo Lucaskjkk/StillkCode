@@ -908,7 +908,7 @@ pre {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
-.file, .folder {
+.file-legacy, .folder-legacy {
   display: block;
   width: 100%;
   text-align: left;
@@ -918,8 +918,7 @@ pre {
   border-radius: 6px;
   color: var(--foreground);
 }
-.folder { color: var(--muted-foreground); margin-top: 8px; font-size: 12px; }
-.file:hover, .file.on { background: var(--accent); }
+
 .notebook { overflow: auto; padding: 12px; min-height: 0; }
 .cell {
   border: 1px solid var(--border);
@@ -979,3 +978,119 @@ pre {
 @media (prefers-reduced-motion: reduce) {
   .app, .sidebar, .panel { transition: none; }
 }
+
+/* sidebar: projects + chats/branch */
+.proj-group { margin-bottom: 6px; }
+.proj-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary-label);
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.proj-head:hover { background: rgb(255 255 255 / 5%); }
+.proj-head.static:hover { background: transparent; }
+.proj-group.active > .proj-head { color: var(--foreground); }
+.proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--secondary-label);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.proj-group .thread { padding-left: 26px; }
+
+/* diff panel */
+.diff-summary { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--secondary-label); padding: 2px 2px 4px; }
+.diff-file { border: 1px solid var(--border); border-radius: 10px; background: var(--card); overflow: hidden; }
+.diff-file-head { display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+.diff-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+}
+.diff-toggle:hover { background: rgb(255 255 255 / 4%); }
+.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.diff-status { font-family: var(--font-mono); font-size: 10px; color: var(--secondary-label); min-width: 14px; }
+.diff-counts { display: inline-flex; gap: 6px; font-family: var(--font-mono); font-size: 11px; }
+.diff-patch {
+  margin: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+  background: #0d0f14;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #c4c8d0;
+}
+.diff-patch span { display: block; padding: 0 10px; white-space: pre; }
+.diff-patch .dl-add { background: rgb(46 160 67 / 16%); color: #7ee2a0; }
+.diff-patch .dl-del { background: rgb(248 81 73 / 16%); color: #ff9b95; }
+.diff-patch .dl-hunk { color: #8aa4ff; }
+
+/* file tree (T3 style) */
+.tree { display: flex; flex-direction: column; font-size: 12.5px; }
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.tree-row:hover { background: rgb(255 255 255 / 5%); }
+.tree-row.on { background: rgb(255 255 255 / 9%); }
+.dir-row { color: #d5d8de; }
+.tree-chev { width: 12px; flex-shrink: 0; display: inline-flex; color: var(--secondary-label); }
+.tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-children { position: relative; }
+.tree-children::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--guide);
+  width: 1px;
+  background: rgb(255 255 255 / 7%);
+}
+.tree svg { flex-shrink: 0; }
+.ti-folder { color: #8a93a6; }
+.ti-code { color: #6ea8fe; }
+.ti-json { color: #e5c07b; }
+.ti-data { color: #7ee2a0; }
+.ti-text { color: #b4bac6; }
+.ti-bin { color: #c792ea; }
+.ti-file { color: #8a93a6; }
+.binary-note { padding: 24px; color: var(--secondary-label); font-size: 13px; }
+.thread-new .muted { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-label); }

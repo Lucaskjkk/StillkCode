@@ -1,12 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import Editor from "@monaco-editor/react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
+  File,
+  FileCode2,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Folder,
   FolderGit2,
+  FolderOpen,
+  Package,
+  GitBranch,
   GitPullRequest,
   ListFilter,
   Mic,
@@ -51,7 +62,9 @@ type RepoActivity = {
 type ProviderUsage = { id: string; kind: string; name: string; tokens: number; percent: number };
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
-type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string };
+type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string; project_path?: string | null; branch?: string | null };
+type ProjectItem = { id: string; name: string; path: string; language: string; last_opened_at?: string | null };
+type GitChange = { path: string; status: string; additions: number; deletions: number; patch: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 type ProviderItem = {
   id: string;
@@ -126,6 +139,7 @@ export default function App() {
   const [activityTick, setActivityTick] = useState(0);
   const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -148,6 +162,14 @@ export default function App() {
       setGitFiles(data.files || []);
       setRemote(data.remote ?? null);
       setGitLog(await api("/api/git/log"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function refreshProjects() {
+    try {
+      setProjects(await api<ProjectItem[]>("/api/projects"));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -188,10 +210,15 @@ export default function App() {
 
   useEffect(() => {
     refreshChats();
+    refreshProjects();
     refreshProviders();
     if (sessionStorage.getItem("stillk.project") === "1") {
       api<{ path: string }>("/api/workspace")
-        .then((data) => setWorkspace(data.path))
+        .then(async (data) => {
+          setWorkspace(data.path);
+          await api("/api/workspace", { method: "POST", body: JSON.stringify({ path: data.path }) });
+          await refreshProjects();
+        })
         .catch((err: Error) => setError(err.message));
     }
   }, []);
@@ -220,8 +247,20 @@ export default function App() {
   }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
 
   const visibleChats = chats.filter((chat) =>
-    `${chat.title} ${chat.mode} ${chat.model}`.toLowerCase().includes(query.toLowerCase()),
+    `${chat.title} ${chat.mode} ${chat.model} ${chat.branch || ""}`.toLowerCase().includes(query.toLowerCase()),
   );
+  const matchesQuery = (text: string) => text.toLowerCase().includes(query.toLowerCase());
+  const knownProjects: ProjectItem[] =
+    projectOpen && workspace && !projects.some((project) => project.path === workspace)
+      ? [{ id: `current:${workspace}`, name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace, path: workspace, language: "" }, ...projects]
+      : projects;
+  const projectGroups = knownProjects
+    .map((project) => ({
+      project,
+      chats: visibleChats.filter((chat) => chat.project_path === project.path),
+    }))
+    .filter((group) => !query.trim() || group.chats.length > 0 || matchesQuery(group.project.name));
+  const looseChats = visibleChats.filter((chat) => !knownProjects.some((project) => project.path === chat.project_path));
   const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || t("project");
   const added = gitFiles.filter((file) => /A|\?\?|added/i.test(file.status)).length;
   const removed = gitFiles.filter((file) => /D|deleted/i.test(file.status)).length;
@@ -251,6 +290,8 @@ export default function App() {
     setPanel(true);
     setError("");
     setRepoPopup(false);
+    refreshProjects();
+    refreshChats();
   }
 
   async function openFolderPath(path: string) {
@@ -337,6 +378,7 @@ export default function App() {
       });
       setMessages(result.messages);
       await refreshChats();
+      await refreshProjects();
       await refreshProviders();
       if (mode === "training") await refreshSide();
     } catch (err) {
@@ -349,6 +391,10 @@ export default function App() {
   async function openChat(id: string) {
     try {
       const data = await api<{ chat: ChatItem; messages: ChatMessage[] }>(`/api/chats/${id}`);
+      if (data.chat.project_path && data.chat.project_path !== workspace) {
+        const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: data.chat.project_path }) });
+        await markOpened(opened.path);
+      }
       setChatId(id);
       setMessages(data.messages);
       setMode(data.chat.mode);
@@ -379,6 +425,29 @@ export default function App() {
     setMessages([]);
     showView("chat");
     setDraft("");
+  }
+
+  function renderThread(chat: ChatItem) {
+    return (
+      <button
+        key={chat.id}
+        className={`thread mode-${chat.mode} ${chatId === chat.id ? "active" : ""}`}
+        onClick={() => openChat(chat.id)}
+      >
+        <strong>{isDefaultChatTitle(chat.title) ? t("newChat") : chat.title}</strong>
+        <div className="thread-top">
+          <span className="proj">
+            <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
+            {chat.branch ? (
+              <span className="branch-pill"><GitBranch size={11} />{chat.branch}</span>
+            ) : (
+              modes[chat.mode]?.label || chat.mode
+            )}
+          </span>
+          <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>
+        </div>
+      </button>
+    );
   }
 
   return (
@@ -421,25 +490,35 @@ export default function App() {
           </button>
         </div>
         <div className="side-scroll">
-          {visibleChats.length === 0 ? (
+          {projectGroups.length === 0 && looseChats.length === 0 ? (
             <p className="empty-chats">{t("emptyChats")}</p>
           ) : null}
-          {visibleChats.map((chat) => (
-            <button
-              key={chat.id}
-              className={`thread mode-${chat.mode} ${chatId === chat.id ? "active" : ""}`}
-              onClick={() => openChat(chat.id)}
-            >
-              <div className="thread-top">
-                <span className="proj">
-                  <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
-                  {modes[chat.mode]?.label || chat.mode}
-                </span>
-                <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>
+          {projectGroups.map(({ project, chats: projectChats }) => {
+            const active = projectOpen && project.path === workspace;
+            return (
+              <div key={project.id} className={`proj-group ${active ? "active" : ""}`}>
+                <button className="proj-head" title={project.path} onClick={() => openFolderPath(project.path).catch((err: Error) => setError(err.message))}>
+                  <Folder size={14} />
+                  <span className="proj-name">{project.name}</span>
+                  {active && branch !== "no-git" && branch !== "sem-git" ? (
+                    <span className="branch-pill"><GitBranch size={11} />{branch}</span>
+                  ) : null}
+                </button>
+                {projectChats.map((chat) => renderThread(chat))}
+                {active && projectChats.length === 0 ? (
+                  <button className="thread thread-new" onClick={startChat}>
+                    <span className="muted"><SquarePen size={12} /> {t("newChat")}</span>
+                  </button>
+                ) : null}
               </div>
-              <strong>{isDefaultChatTitle(chat.title) ? t("newChat") : chat.title}</strong>
-            </button>
-          ))}
+            );
+          })}
+          {looseChats.length > 0 ? (
+            <div className="proj-group">
+              <div className="proj-head static"><span className="proj-name">{t("noProject")}</span></div>
+              {looseChats.map((chat) => renderThread(chat))}
+            </div>
+          ) : null}
         </div>
         <div className="sidebar-foot">
           <button className="icon-btn" title={t("settings")} onClick={() => showView("providers")}>
@@ -811,6 +890,8 @@ function RightPanel({
   const items = panelItems(t);
   const [tree, setTree] = useState<FileNode | null>(null);
   const [diff, setDiff] = useState("");
+  const [changes, setChanges] = useState<GitChange[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [device, setDevice] = useState<{ host: string; os: string; arch: string; workspace: string } | null>(null);
   const [pull, setPull] = useState<{ title: string; url: string; state: string; number: number } | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
@@ -822,15 +903,16 @@ function RightPanel({
     if (!projectOpen) {
       setTree(null);
       setDiff("");
+      setChanges([]);
       setPull(null);
       return;
     }
     api<FileNode>("/api/files").then(setTree).catch((err: Error) => onError(err.message));
-    api<{ diff: string }>("/api/git/diff").then((data) => setDiff(data.diff || "")).catch((err: Error) => onError(err.message));
+    api<{ diff: string; files?: GitChange[] }>("/api/git/diff").then((data) => { setDiff(data.diff || ""); setChanges(data.files || []); }).catch((err: Error) => onError(err.message));
     api<{ pull_request: { title: string; url: string; state: string; number: number } | null }>("/api/git/pull-request")
       .then((data) => setPull(data.pull_request))
       .catch((err: Error) => onError(err.message));
-  }, [projectOpen, tab, onError]);
+  }, [projectOpen, tab, onError, gitFiles]);
 
   useEffect(() => {
     api<{ host: string; os: string; arch: string; workspace: string }>("/api/device")
@@ -859,17 +941,45 @@ function RightPanel({
       ) : null}
       <div className="right-body">
         {tab === "diff" ? (
-          !projectOpen || (!diff.trim() && gitFiles.length === 0) ? (
+          !projectOpen || (changes.length === 0 && gitFiles.length === 0) ? (
             <p className="right-empty">{t("noChanges")}</p>
           ) : (
             <div className="right-stack">
-              {gitFiles.map((file) => (
-                <button key={file.path} className="panel-row" onClick={() => onOpenFile(file.path)}>
-                  <span className="label">{file.path}</span>
-                  <span className="muted">{file.status}</span>
-                </button>
-              ))}
-              {diff.trim() ? <pre className="right-pre">{diff}</pre> : null}
+              <div className="diff-summary">
+                <span>{t("filesChanged", { count: String(changes.length || gitFiles.length) })}</span>
+                <span className="plus">+{changes.reduce((sum, item) => sum + item.additions, 0)}</span>
+                <span className="minus">-{changes.reduce((sum, item) => sum + item.deletions, 0)}</span>
+              </div>
+              {(changes.length ? changes : gitFiles.map((file) => ({ ...file, additions: 0, deletions: 0, patch: "" }))).map((file) => {
+                const open = !!expanded[file.path];
+                return (
+                  <div key={file.path} className="diff-file">
+                    <div className="diff-file-head">
+                      <button className="diff-toggle" onClick={() => setExpanded((prev) => ({ ...prev, [file.path]: !open }))}>
+                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <span className="diff-status">{file.status}</span>
+                        <span className="diff-path" title={file.path}>{file.path}</span>
+                      </button>
+                      <span className="diff-counts">
+                        <span className="plus">+{file.additions}</span>
+                        <span className="minus">-{file.deletions}</span>
+                      </span>
+                      <button className="icon-btn" title={t("open")} onClick={() => onOpenFile(file.path)}><SquarePen size={13} /></button>
+                    </div>
+                    {open ? (
+                      file.patch.trim() ? (
+                        <pre className="diff-patch">
+                          {file.patch.split("\n").map((line, idx) => (
+                            <span key={idx} className={line.startsWith("+") && !line.startsWith("+++") ? "dl-add" : line.startsWith("-") && !line.startsWith("---") ? "dl-del" : line.startsWith("@@") ? "dl-hunk" : ""}>{line}{"\n"}</span>
+                          ))}
+                        </pre>
+                      ) : (
+                        <p className="right-empty">{t("noChanges")}</p>
+                      )
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           )
         ) : null}
@@ -939,15 +1049,67 @@ function RightPanel({
 }
 
 function PanelFileTree({ node, onOpen }: { node: FileNode; onOpen: (path: string) => void }) {
-  if (node.kind === "file") {
-    return <button className="file" onClick={() => onOpen(node.path)}>{node.name}</button>;
+  return <TreeView node={node} openPath="" onOpen={onOpen} />;
+}
+
+function fileIcon(name: string) {
+  const ext = name.split(".").pop()?.toLowerCase() || "";
+  if (["py", "r", "jl", "rs", "ts", "tsx", "js", "jsx", "sh", "sql", "ipynb"].includes(ext)) return <FileCode2 size={14} className="ti-code" />;
+  if (["json", "toml", "yml", "yaml", "ini", "cfg"].includes(ext)) return <FileJson size={14} className="ti-json" />;
+  if (["csv", "tsv", "parquet", "xlsx", "xls"].includes(ext)) return <FileSpreadsheet size={14} className="ti-data" />;
+  if (["md", "txt", "rst"].includes(ext)) return <FileText size={14} className="ti-text" />;
+  if (["joblib", "pkl", "pickle", "pt", "onnx", "h5", "bin", "zip", "gz"].includes(ext)) return <Package size={14} className="ti-bin" />;
+  return <File size={14} className="ti-file" />;
+}
+
+function ancestorsOf(path: string) {
+  const parts = path.split("/").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 1; i < parts.length; i += 1) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+function TreeView({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!openPath) return;
+    setOpen((prev) => {
+      const next = { ...prev };
+      for (const dir of ancestorsOf(openPath)) next[dir] = true;
+      return next;
+    });
+  }, [openPath]);
+  const toggle = (path: string) => setOpen((prev) => ({ ...prev, [path]: !prev[path] }));
+
+  function renderNode(item: FileNode, depth: number): ReactNode {
+    const pad = { paddingLeft: `${8 + depth * 14}px` } as CSSProperties;
+    if (item.kind === "file") {
+      return (
+        <button key={item.path} className={`tree-row file-row ${openPath === item.path ? "on" : ""}`} style={pad} title={item.path} onClick={() => onOpen(item.path)}>
+          <span className="tree-chev" />
+          {fileIcon(item.name)}
+          <span className="tree-name">{item.name}</span>
+        </button>
+      );
+    }
+    const isOpen = !!open[item.path];
+    return (
+      <div key={item.path} className="tree-dir">
+        <button className="tree-row dir-row" style={pad} title={item.path} onClick={() => toggle(item.path)}>
+          <span className="tree-chev">{isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          {isOpen ? <FolderOpen size={14} className="ti-folder" /> : <Folder size={14} className="ti-folder" />}
+          <span className="tree-name">{item.name}</span>
+        </button>
+        {isOpen ? (
+          <div className="tree-children" style={{ "--guide": `${14 + depth * 14}px` } as CSSProperties}>
+            {item.children.map((child) => renderNode(child, depth + 1))}
+          </div>
+        ) : null}
+      </div>
+    );
   }
-  return (
-    <div>
-      {node.path ? <div className="folder">{node.name}</div> : null}
-      {node.children.map((child) => <PanelFileTree key={child.path || child.name} node={child} onOpen={onOpen} />)}
-    </div>
-  );
+
+  return <div className="tree">{node.children.map((child) => renderNode(child, 0))}</div>;
 }
 
 function ProviderView({
@@ -1335,6 +1497,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
   const [tree, setTree] = useState<FileNode | null>(null);
   const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
+  const [binary, setBinary] = useState(false);
   const [language, setLanguage] = useState("python");
   const [venv, setVenv] = useState<{ exists: boolean; python: string } | null>(null);
   const [notebooks, setNotebooks] = useState<string[]>([]);
@@ -1368,10 +1531,11 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
         setTab("notebook");
         return;
       }
-      const file = await api<{ path: string; content: string; language?: string }>(
+      const file = await api<{ path: string; content: string; language?: string; binary?: boolean }>(
         `/api/files/read?path=${encodeURIComponent(path)}`,
       );
       setOpenPath(file.path);
+      setBinary(!!file.binary);
       setContent(file.content);
       setLanguage(file.language || "plaintext");
       if (!initial || tabRef.current === "editor") setTab("editor");
@@ -1439,7 +1603,9 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
             try { await api("/api/train/sample", { method: "POST" }); } catch (err) { onError((err as Error).message); }
           }}>{t("trainSample")}</button>
         </div>
-        {tab === "editor" ? (
+        {tab === "editor" && binary ? (
+          <div className="binary-note">{t("binaryFile")}</div>
+        ) : tab === "editor" ? (
           <Editor
             height="100%"
             theme="vs-dark"
@@ -1487,21 +1653,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
 }
 
 function FileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
-  if (node.kind === "file") {
-    return (
-      <button className={`file ${openPath === node.path ? "on" : ""}`} onClick={() => onOpen(node.path)}>
-        {node.name}
-      </button>
-    );
-  }
-  return (
-    <div>
-      {node.path ? <div className="folder">{node.name}</div> : null}
-      {node.children.map((child) => (
-        <FileTree key={child.path || child.name} node={child} openPath={openPath} onOpen={onOpen} />
-      ))}
-    </div>
-  );
+  return <TreeView node={node} openPath={openPath} onOpen={onOpen} />;
 }
 
 function TerminalPane({ embedded = false }: { embedded?: boolean }) {

@@ -110,7 +110,16 @@ pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     if meta.len() > 2_000_000 {
         return Err(EngineError::msg("arquivo grande demais para o editor"));
     }
-    Ok(fs::read_to_string(path)?)
+    let bytes = fs::read(path)?;
+    if bytes.contains(&0) {
+        return Err(EngineError::msg("arquivo binário não pode ser aberto no editor"));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| EngineError::msg("arquivo binário não pode ser aberto no editor"))
+}
+
+pub fn is_binary_error(err: &EngineError) -> bool {
+    err.to_string().contains("arquivo binário")
 }
 
 pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {

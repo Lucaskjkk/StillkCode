@@ -197,6 +197,7 @@ pub struct Project {
     pub path: String,
     pub language: String,
     pub created_at: String,
+    pub last_opened_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,6 +207,7 @@ pub struct Chat {
     pub mode: String,
     pub model: String,
     pub project_path: Option<String>,
+    pub branch: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -421,12 +423,14 @@ impl Store {
         );
         let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_limit INTEGER", []);
         let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_remaining INTEGER", []);
+        let _ = conn.execute("ALTER TABLE chats ADD COLUMN branch TEXT", []);
+        let _ = conn.execute("ALTER TABLE projects ADD COLUMN last_opened_at TEXT", []);
         Ok(Self { conn })
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, path, language, created_at FROM projects ORDER BY created_at DESC",
+            "SELECT id, name, path, language, created_at, last_opened_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(Project {
@@ -435,6 +439,7 @@ impl Store {
                 path: row.get(2)?,
                 language: row.get(3)?,
                 created_at: row.get(4)?,
+                last_opened_at: row.get(5)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -442,7 +447,15 @@ impl Store {
 
     pub fn upsert_project(&self, name: &str, path: &str, language: &str) -> Result<Project> {
         if let Some(existing) = self.project_by_path(path)? {
-            return Ok(existing);
+            let stamp = now();
+            self.conn.execute(
+                "UPDATE projects SET last_opened_at = ?1 WHERE id = ?2",
+                params![stamp, existing.id],
+            )?;
+            return Ok(Project {
+                last_opened_at: Some(stamp),
+                ..existing
+            });
         }
         let project = Project {
             id: new_id(),
@@ -450,15 +463,17 @@ impl Store {
             path: path.to_string(),
             language: language.to_string(),
             created_at: now(),
+            last_opened_at: Some(now()),
         };
         self.conn.execute(
-            "INSERT INTO projects (id, name, path, language, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO projects (id, name, path, language, created_at, last_opened_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 project.id,
                 project.name,
                 project.path,
                 project.language,
-                project.created_at
+                project.created_at,
+                project.last_opened_at
             ],
         )?;
         Ok(project)
@@ -467,7 +482,7 @@ impl Store {
     pub fn project_by_path(&self, path: &str) -> Result<Option<Project>> {
         self.conn
             .query_row(
-                "SELECT id, name, path, language, created_at FROM projects WHERE path = ?1",
+                "SELECT id, name, path, language, created_at, last_opened_at FROM projects WHERE path = ?1",
                 params![path],
                 |row| {
                     Ok(Project {
@@ -476,6 +491,7 @@ impl Store {
                         path: row.get(2)?,
                         language: row.get(3)?,
                         created_at: row.get(4)?,
+                        last_opened_at: row.get(5)?,
                     })
                 },
             )
@@ -1130,7 +1146,7 @@ impl Store {
 
     pub fn list_chats(&self) -> Result<Vec<Chat>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, mode, model, project_path, created_at, updated_at FROM chats ORDER BY updated_at DESC",
+            "SELECT id, title, mode, model, project_path, created_at, updated_at, branch FROM chats ORDER BY updated_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(Chat {
@@ -1141,6 +1157,7 @@ impl Store {
                 project_path: row.get(4)?,
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
+                branch: row.get(7)?,
             })
         })?;
         Ok(rows.filter_map(|row| row.ok()).collect())
@@ -1152,6 +1169,7 @@ impl Store {
         mode: &str,
         model: &str,
         project_path: Option<&str>,
+        branch: Option<&str>,
     ) -> Result<Chat> {
         let chat = Chat {
             id: new_id(),
@@ -1163,11 +1181,12 @@ impl Store {
             mode: mode.to_string(),
             model: model.to_string(),
             project_path: project_path.map(|value| value.to_string()),
+            branch: branch.map(|value| value.to_string()),
             created_at: now(),
             updated_at: now(),
         };
         self.conn.execute(
-            "INSERT INTO chats (id, title, mode, model, project_path, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO chats (id, title, mode, model, project_path, created_at, updated_at, branch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 chat.id,
                 chat.title,
@@ -1175,7 +1194,8 @@ impl Store {
                 chat.model,
                 chat.project_path,
                 chat.created_at,
-                chat.updated_at
+                chat.updated_at,
+                chat.branch
             ],
         )?;
         Ok(chat)
@@ -1184,7 +1204,7 @@ impl Store {
     pub fn get_chat(&self, id: &str) -> Result<Chat> {
         self.conn
             .query_row(
-                "SELECT id, title, mode, model, project_path, created_at, updated_at FROM chats WHERE id = ?1",
+                "SELECT id, title, mode, model, project_path, created_at, updated_at, branch FROM chats WHERE id = ?1",
                 params![id],
                 |row| {
                     Ok(Chat {
@@ -1195,11 +1215,20 @@ impl Store {
                         project_path: row.get(4)?,
                         created_at: row.get(5)?,
                         updated_at: row.get(6)?,
+                        branch: row.get(7)?,
                     })
                 },
             )
             .optional()?
             .ok_or_else(|| EngineError::msg("chat não encontrado"))
+    }
+
+    pub fn set_chat_branch(&self, id: &str, branch: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET branch = ?1 WHERE id = ?2",
+            params![branch, id],
+        )?;
+        Ok(())
     }
 
     pub fn set_chat_model(&self, id: &str, model: &str) -> Result<Chat> {
