@@ -136,6 +136,7 @@ export default function App() {
   const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const [panelMenu, setPanelMenu] = useState(false);
   const [repoPopup, setRepoPopup] = useState(false);
+  const [openMenu, setOpenMenu] = useState(false);
   const [activityTick, setActivityTick] = useState(0);
   const [openedFile, setOpenedFile] = useState("train.py");
   const [chats, setChats] = useState<ChatItem[]>([]);
@@ -234,6 +235,20 @@ export default function App() {
     localStorage.setItem("stillk.panelWidth", String(panelWidth));
   }, [sidebarWidth, panelWidth]);
 
+  useEffect(() => {
+    if (!openMenu) return;
+    const onClick = () => setOpenMenu(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenu(false);
+    };
+    window.addEventListener("click", onClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", onClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
   const panelAllowed = view === "chat" && mode === "project";
   const panelOpen = panel && panelAllowed;
 
@@ -290,13 +305,19 @@ export default function App() {
     setPanel(true);
     setError("");
     setRepoPopup(false);
+    setOpenMenu(false);
     refreshProjects();
     refreshChats();
   }
 
   async function openFolderPath(path: string) {
     const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path }) });
+    const switched = opened.path !== workspace;
     await markOpened(opened.path);
+    if (switched) {
+      setChatId(null);
+      setMessages([]);
+    }
     setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
   }
 
@@ -391,7 +412,7 @@ export default function App() {
   async function openChat(id: string) {
     try {
       const data = await api<{ chat: ChatItem; messages: ChatMessage[] }>(`/api/chats/${id}`);
-      if (data.chat.project_path && data.chat.project_path !== workspace) {
+      if (data.chat.project_path && (!projectOpen || data.chat.project_path !== workspace)) {
         const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: data.chat.project_path }) });
         await markOpened(opened.path);
       }
@@ -482,12 +503,26 @@ export default function App() {
           <button className="icon-btn" title={t("newChat")} onClick={startChat}>
             <SquarePen size={15} />
           </button>
-          <button className="icon-btn" title={t("open")} onClick={() => chooseMode(mode)}>
+          <button
+            className={`icon-btn ${openMenu ? "on" : ""}`}
+            title={t("open")}
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpenMenu((value) => !value);
+            }}
+          >
             <FolderGit2 size={15} />
           </button>
           <button className="icon-btn" title={t("clearSearch")} onClick={() => setQuery("")}>
             <ListFilter size={15} />
           </button>
+          {openMenu ? (
+            <div className="side-menu" onClick={(event) => event.stopPropagation()}>
+              <button onClick={() => { setOpenMenu(false); pickLocal("folder"); }}>{t("openFolder")}</button>
+              <button onClick={() => { setOpenMenu(false); pickLocal("file"); }}>{t("openFile")}</button>
+              <button onClick={() => { setOpenMenu(false); setRepoPopup(true); }}>{t("connectRepo")}</button>
+            </div>
+          ) : null}
         </div>
         <div className="side-scroll">
           {projectGroups.length === 0 && looseChats.length === 0 ? (
@@ -592,7 +627,7 @@ export default function App() {
             <div className="chat-stage">
               <div className="chat-scroll">
                 <div className="chat">
-                  {messages.length === 0 ? (
+                  {messages.length === 0 && !projectOpen ? (
                     <div className="home">
                       <img src="/mark.svg" alt="" />
                       <h1>{t("homeTitle")}</h1>
@@ -612,9 +647,32 @@ export default function App() {
                         ))}
                       </div>
                     </div>
+                  ) : messages.length === 0 ? (
+                    <div className="project-empty">
+                      <div className="project-empty-head">
+                        <h2>{projectName}</h2>
+                        {branch !== "no-git" && branch !== "sem-git" ? (
+                          <span className="branch-pill"><GitBranch size={12} />{branchLabel}</span>
+                        ) : null}
+                      </div>
+                      <div className="mode-pills">
+                        {(Object.keys(modes) as Mode[]).map((id) => (
+                          <button key={id} className={`chip ${mode === id ? "on" : ""}`} onClick={() => chooseMode(id)}>
+                            {modes[id].label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="suggests">
+                        {modeInfo.suggestions.map((item) => (
+                          <button key={item} className="suggest" disabled={!canChat} onClick={() => send(item)}>{item}</button>
+                        ))}
+                      </div>
+                    </div>
                   ) : (
                     <>
-                      <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
+                      {!projectOpen ? (
+                        <OpenActions onFile={() => pickLocal("file")} onFolder={() => pickLocal("folder")} onRepo={() => setRepoPopup(true)} />
+                      ) : null}
                       <div className="work">{modeInfo.label} · {agentLabel}</div>
                       {messages.map((message, idx) =>
                         message.role === "user" ? (
@@ -638,7 +696,7 @@ export default function App() {
                   />
                   <div className="composer-bar">
                     <div className="composer-left">
-                      <button className="icon-btn" title={t("open")} onClick={() => chooseMode(mode)}><Paperclip size={15} /></button>
+                      <button className="icon-btn" title={t("openFile")} onClick={() => pickLocal("file")}><Paperclip size={15} /></button>
                     </div>
                     <div className="composer-right">
                       {canChat ? (

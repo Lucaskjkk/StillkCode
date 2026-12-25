@@ -148,6 +148,7 @@ body.resizing-panels .termhost {
 .search input::placeholder { color: #8d8d8d; }
 
 .side-actions {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 0 10px 8px;
@@ -1094,3 +1095,58 @@ pre {
 .ti-file { color: #8a93a6; }
 .binary-note { padding: 24px; color: var(--secondary-label); font-size: 13px; }
 .thread-new .muted { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-label); }
+
+/* sidebar open menu */
+.side-menu {
+  position: absolute;
+  top: 100%;
+  left: 10px;
+  right: 10px;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #14161c;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+}
+.side-menu button {
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 10px;
+  text-align: left;
+  color: var(--foreground);
+  font-size: 12.5px;
+}
+.side-menu button:hover { background: #1c2028; }
+
+/* empty chat inside open project */
+.project-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 56px 8px 12px;
+}
+.project-empty-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.project-empty-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.mode-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
