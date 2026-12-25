@@ -1586,6 +1586,13 @@ const BINARY_EXTS = new Set([
   "parquet", "db", "sqlite", "sqlite3", "pyc", "so", "dylib", "dll", "exe",
 ]);
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 function firstReadableFile(node: FileNode): string | null {
   const preferred = ["README.md", "readme.md", "train.py", "main.py", "app.py"];
   for (const name of preferred) {
@@ -1625,6 +1632,8 @@ function WorkspaceView({
   const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
   const [binary, setBinary] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  const [fileSize, setFileSize] = useState<number | null>(null);
   const [language, setLanguage] = useState("python");
   const [venv, setVenv] = useState<{ exists: boolean; python: string } | null>(null);
   const [notebooks, setNotebooks] = useState<string[]>([]);
@@ -1665,12 +1674,19 @@ function WorkspaceView({
         onError("");
         return;
       }
-      const file = await api<{ path: string; content: string; language?: string; binary?: boolean }>(
-        `/api/files/read?path=${encodeURIComponent(path)}`,
-      );
+      const file = await api<{
+        path: string;
+        content: string;
+        language?: string;
+        binary?: boolean;
+        truncated?: boolean;
+        size?: number;
+      }>(`/api/files/read?path=${encodeURIComponent(path)}`);
       openPathRef.current = file.path;
       setOpenPath(file.path);
       setBinary(!!file.binary);
+      setTruncated(!!file.truncated);
+      setFileSize(typeof file.size === "number" ? file.size : null);
       setContent(file.content);
       setLanguage(file.language || "plaintext");
       onSelectFile(file.path);
@@ -1687,6 +1703,8 @@ function WorkspaceView({
         setOpenPath("");
         setContent("");
         setBinary(false);
+        setTruncated(false);
+        setFileSize(null);
         onSelectFile("");
         return;
       }
@@ -1760,7 +1778,7 @@ function WorkspaceView({
           </button>
           <button
             className="ghost"
-            disabled={!openPath || binary}
+            disabled={!openPath || binary || truncated}
             onClick={async () => {
               try {
                 await api("/api/files/write", { method: "POST", body: JSON.stringify({ path: openPath, content }) });
@@ -1778,16 +1796,27 @@ function WorkspaceView({
         {tab === "editor" && !openPath ? (
           <div className="binary-note">{t("noFiles")}</div>
         ) : tab === "editor" && binary ? (
-          <div className="binary-note">{t("binaryFile")}</div>
+          <div className="binary-note">
+            {fileSize != null ? t("binaryFileSize", { size: formatBytes(fileSize) }) : t("binaryFile")}
+          </div>
         ) : tab === "editor" ? (
-          <Editor
-            height="100%"
-            theme="vs-dark"
-            language={language === "python" || language === "r" ? language : "plaintext"}
-            value={content}
-            onChange={(value) => setContent(value ?? "")}
-            options={{ fontSize: 13, minimap: { enabled: false }, automaticLayout: true, padding: { top: 12 } }}
-          />
+          <div className="editor-wrap">
+            {truncated ? (
+              <div className="preview-note">
+                {t("largeFilePreview", { size: formatBytes(fileSize ?? 0) })}
+              </div>
+            ) : null}
+            <div className="editor-host">
+              <Editor
+                height="100%"
+                theme="vs-dark"
+                language={language === "python" || language === "r" ? language : "plaintext"}
+                value={content}
+                onChange={(value) => { if (!truncated) setContent(value ?? ""); }}
+                options={{ fontSize: 13, minimap: { enabled: false }, automaticLayout: true, padding: { top: 12 }, readOnly: truncated }}
+              />
+            </div>
+          </div>
         ) : (
           <div className="notebook">
             <div className="row">

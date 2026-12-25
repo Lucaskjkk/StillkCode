@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,21 @@ use walkdir::WalkDir;
 
 use crate::error::{EngineError, Result};
 use crate::paths::{rel_from_root, resolve_under};
+
+const SNIFF_LIMIT: usize = 8_192;
+const PREVIEW_LIMIT: usize = 512_000;
+const FULL_EDIT_LIMIT: u64 = 5_000_000;
+const TEXT_READ_LIMIT: u64 = 25_000_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileContent {
+    pub path: String,
+    pub content: String,
+    pub language: Option<String>,
+    pub binary: bool,
+    pub truncated: bool,
+    pub size: u64,
+}
 
 const SKIP: &[&str] = &[
     ".git",
@@ -102,13 +118,118 @@ fn build_node(root: &Path, path: &Path, depth: usize) -> FileNode {
     }
 }
 
+fn is_binary_chunk(chunk: &[u8], has_more: bool) -> bool {
+    if chunk.contains(&0) {
+        return true;
+    }
+    match std::str::from_utf8(chunk) {
+        Ok(_) => false,
+        Err(err) => !(has_more && err.error_len().is_none()),
+    }
+}
+
+pub fn read_for_editor(root: &Path, rel: &str) -> Result<FileContent> {
+    let path = resolve_under(root, rel)?;
+    if !path.is_file() {
+        return Err(EngineError::msg("arquivo não encontrado"));
+    }
+    let size = fs::metadata(&path)?.len();
+    let mut sniff = Vec::with_capacity(SNIFF_LIMIT.min(size as usize));
+    fs::File::open(&path)?
+        .take(SNIFF_LIMIT as u64)
+        .read_to_end(&mut sniff)?;
+    if is_binary_chunk(&sniff, size > sniff.len() as u64) {
+        return Ok(FileContent {
+            path: rel.to_string(),
+            content: String::new(),
+            language: None,
+            binary: true,
+            truncated: false,
+            size,
+        });
+    }
+    if size <= FULL_EDIT_LIMIT {
+        let bytes = fs::read(&path)?;
+        if bytes.contains(&0) {
+            return Ok(FileContent {
+                path: rel.to_string(),
+                content: String::new(),
+                language: None,
+                binary: true,
+                truncated: false,
+                size,
+            });
+        }
+        return match String::from_utf8(bytes) {
+            Ok(content) => Ok(FileContent {
+                path: rel.to_string(),
+                content,
+                language: language_for(rel),
+                binary: false,
+                truncated: false,
+                size,
+            }),
+            Err(_) => Ok(FileContent {
+                path: rel.to_string(),
+                content: String::new(),
+                language: None,
+                binary: true,
+                truncated: false,
+                size,
+            }),
+        };
+    }
+    let mut buf = Vec::with_capacity(PREVIEW_LIMIT);
+    fs::File::open(&path)?
+        .take(PREVIEW_LIMIT as u64)
+        .read_to_end(&mut buf)?;
+    if buf.contains(&0) {
+        return Ok(FileContent {
+            path: rel.to_string(),
+            content: String::new(),
+            language: None,
+            binary: true,
+            truncated: false,
+            size,
+        });
+    }
+    let valid = match std::str::from_utf8(&buf) {
+        Ok(s) => s,
+        Err(err) if err.error_len().is_none() => {
+            std::str::from_utf8(&buf[..err.valid_up_to()]).unwrap_or("")
+        }
+        Err(_) => {
+            return Ok(FileContent {
+                path: rel.to_string(),
+                content: String::new(),
+                language: None,
+                binary: true,
+                truncated: false,
+                size,
+            });
+        }
+    };
+    let trimmed = match valid.rfind('\n') {
+        Some(pos) if pos > valid.len() / 2 => &valid[..=pos],
+        _ => valid,
+    };
+    Ok(FileContent {
+        path: rel.to_string(),
+        content: trimmed.to_string(),
+        language: language_for(rel),
+        binary: false,
+        truncated: true,
+        size,
+    })
+}
+
 pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     let path = resolve_under(root, rel)?;
     if !path.is_file() {
         return Err(EngineError::msg("arquivo não encontrado"));
     }
     let meta = fs::metadata(&path)?;
-    if meta.len() > 2_000_000 {
+    if meta.len() > TEXT_READ_LIMIT {
         return Err(EngineError::msg("arquivo grande demais para o editor"));
     }
     let bytes = fs::read(path)?;
@@ -117,10 +238,6 @@ pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     }
     String::from_utf8(bytes)
         .map_err(|_| EngineError::msg("arquivo binário não pode ser aberto no editor"))
-}
-
-pub fn is_binary_error(err: &EngineError) -> bool {
-    err.to_string().contains("arquivo binário")
 }
 
 pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
@@ -183,4 +300,69 @@ pub fn list_by_ext(root: &Path, exts: &[&str]) -> Result<Vec<String>> {
     }
     out.sort();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stillk-files-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_small_utf8_text() {
+        let dir = temp_dir("small-text");
+        fs::write(dir.join("hello.py"), "print('olá')\n").unwrap();
+        let file = read_for_editor(&dir, "hello.py").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!file.binary);
+        assert!(!file.truncated);
+        assert_eq!(file.content, "print('olá')\n");
+        assert_eq!(file.language.as_deref(), Some("python"));
+    }
+
+    #[test]
+    fn previews_large_utf8_text() {
+        let dir = temp_dir("large-text");
+        let chunk = "olá mundo\n";
+        let repeats = (5_200_000 / chunk.len()) + 1;
+        let payload = chunk.repeat(repeats);
+        fs::write(dir.join("big.sql"), &payload).unwrap();
+        let file = read_for_editor(&dir, "big.sql").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!file.binary);
+        assert!(file.truncated);
+        assert!(file.size > FULL_EDIT_LIMIT);
+        assert!(file.content.len() <= PREVIEW_LIMIT);
+        assert!(file.content.ends_with('\n'));
+    }
+
+    #[test]
+    fn detects_large_binary() {
+        let dir = temp_dir("large-bin");
+        let payload = vec![0u8; 5_200_000];
+        fs::write(dir.join("model.joblib"), &payload).unwrap();
+        let file = read_for_editor(&dir, "model.joblib").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(file.binary);
+        assert!(!file.truncated);
+        assert!(file.content.is_empty());
+        assert_eq!(file.size, 5_200_000);
+    }
+
+    #[test]
+    fn detects_small_binary() {
+        let dir = temp_dir("small-bin");
+        fs::write(dir.join("data.bin"), [1u8, 2, 0, 4]).unwrap();
+        let file = read_for_editor(&dir, "data.bin").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(file.binary);
+        assert!(!file.truncated);
+        assert!(file.content.is_empty());
+    }
 }

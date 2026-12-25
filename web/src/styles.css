@@ -1161,3 +1161,24 @@ pre {
   justify-content: center;
   gap: 6px;
 }
+
+.editor-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.editor-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.preview-note {
+  flex-shrink: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #141820;
+  color: var(--secondary-label);
+  font-size: 12px;
+}

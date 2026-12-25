@@ -423,12 +423,15 @@ async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>
     projects::open_existing(&guard.store, &parent)?;
     guard.workspace = parent;
     git::init_if_needed(&guard.workspace)?;
-    let content = files::read_text(&guard.workspace, &name)?;
+    let file = files::read_for_editor(&guard.workspace, &name)?;
     Ok(Json(json!({
         "path": guard.workspace.display().to_string(),
         "file": name,
-        "content": content,
-        "language": files::language_for(&name),
+        "content": file.content,
+        "language": file.language,
+        "binary": file.binary,
+        "truncated": file.truncated,
+        "size": file.size,
     })))
 }
 
@@ -760,21 +763,7 @@ async fn list_files(State(state): State<AppState>, Query(query): Query<PathQuery
 async fn read_file(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let path = query.path.unwrap_or_default();
-    match files::read_text(&guard.workspace, &path) {
-        Ok(content) => Ok(Json(json!({
-            "path": path,
-            "content": content,
-            "language": files::language_for(&path),
-            "binary": false,
-        }))),
-        Err(err) if files::is_binary_error(&err) => Ok(Json(json!({
-            "path": path,
-            "content": "",
-            "language": null,
-            "binary": true,
-        }))),
-        Err(err) => Err(err.into()),
-    }
+    Ok(Json(json!(files::read_for_editor(&guard.workspace, &path)?)))
 }
 
 #[derive(Deserialize)]
