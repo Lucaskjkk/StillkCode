@@ -47,7 +47,7 @@ import { api, type FileNode, type Table } from "./api";
 import { isConnectProvider, isDefaultChatTitle, translateError, useI18n } from "./i18n";
 import { ProviderLogo, RepoLogo } from "./logos";
 
-type View = "chat" | "workspace" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
+type View = "chat" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
 type RepoActivity = {
   id: string;
   title: string;
@@ -62,7 +62,7 @@ type RepoActivity = {
 };
 type ProviderUsage = { id: string; kind: string; name: string; tokens: number; percent: number };
 type Mode = "project" | "training" | "dataset";
-type PanelTab = "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
+type PanelTab = "code" | "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string; project_path?: string | null; branch?: string | null };
 type ProjectItem = { id: string; name: string; path: string; language: string; last_opened_at?: string | null };
 type GitChange = { path: string; status: string; additions: number; deletions: number; patch: string };
@@ -134,6 +134,7 @@ export default function App() {
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
   const [gitLog, setGitLog] = useState<{ hash: string; subject: string }[]>([]);
   const [commitMsg, setCommitMsg] = useState("update experiment");
+  const [panelTabs, setPanelTabs] = useState<PanelTab[]>(["diff"]);
   const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const [panelMenu, setPanelMenu] = useState(false);
   const [repoPopup, setRepoPopup] = useState(false);
@@ -250,8 +251,56 @@ export default function App() {
     };
   }, [openMenu]);
 
-  const panelAllowed = view === "chat" && mode === "project";
+  useEffect(() => {
+    if (!panelMenu) return;
+    const onClick = () => setPanelMenu(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPanelMenu(false);
+    };
+    window.addEventListener("click", onClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", onClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [panelMenu]);
+
+  const panelAllowed = view !== "providers" && view !== "pulls" && view !== "issues" && (projectOpen || view === "chat");
   const panelOpen = panel && panelAllowed;
+
+  function openPanelTab(next: PanelTab) {
+    setPanelTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
+    setPanelTab(next);
+    setPanelMenu(false);
+    setPanel(true);
+    if (next === "code") {
+      setPanelWidth((width) => (width <= PANEL_DEFAULT ? clampPanel(520, sidebar ? sidebarWidth : 0) : width));
+    }
+  }
+
+  function closePanelTab(target: PanelTab) {
+    const idx = panelTabs.indexOf(target);
+    if (idx === -1) return;
+    const next = panelTabs.filter((item) => item !== target);
+    setPanelTabs(next);
+    if (next.length === 0) {
+      setPanel(false);
+    } else if (panelTab === target) {
+      setPanelTab(next[Math.max(0, idx - 1)]);
+    }
+  }
+
+  function togglePanel() {
+    if (panelOpen) {
+      setPanel(false);
+    } else {
+      if (panelTabs.length === 0) {
+        setPanelTabs(["diff"]);
+        setPanelTab("diff");
+      }
+      setPanel(true);
+    }
+  }
 
   useEffect(() => {
     const onWindowResize = () => {
@@ -303,6 +352,10 @@ export default function App() {
     setRemote(git.remote ?? null);
     setProjectOpen(true);
     sessionStorage.setItem("stillk.project", "1");
+    if (panelTabs.length === 0) {
+      setPanelTabs(["diff"]);
+      setPanelTab("diff");
+    }
     setPanel(true);
     setError("");
     setRepoPopup(false);
@@ -327,7 +380,8 @@ export default function App() {
     const opened = await api<{ path: string; file: string }>("/api/open/file", { method: "POST", body: JSON.stringify({ path }) });
     setOpenedFile(opened.file);
     await markOpened(opened.path);
-    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "workspace");
+    openPanelTab("code");
+    setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
   }
 
   async function pickLocal(kind: "file" | "folder") {
@@ -369,7 +423,6 @@ export default function App() {
 
   function showView(next: View) {
     setView(next);
-    setPanel(false);
     setError("");
   }
 
@@ -608,14 +661,13 @@ export default function App() {
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
             <span>{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
-            <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "workspace" ? t("code") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
+            <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
           </div>
           <div className="top-actions">
             {projectOpen ? (
               <div className="view-switch">
                 {([
                   ["chat", t("chat")],
-                  ["workspace", t("code")],
                   ["datasets", t("data")],
                   ["experiments", t("train")],
                   ["registry", t("models")],
@@ -630,7 +682,7 @@ export default function App() {
               <TerminalSquare size={15} />
             </button>
             {panelAllowed ? (
-              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={() => setPanel((value) => !value)} title={t("panel")}>
+              <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={togglePanel} title={t("panel")}>
                 <PanelRight size={15} />
               </button>
             ) : null}
@@ -738,15 +790,6 @@ export default function App() {
               </div>
             </div>
           ) : null}
-          {view === "workspace" ? (
-            <WorkspaceView
-              key={workspace}
-              initialFile={openedFile}
-              onSelectFile={setOpenedFile}
-              onError={setError}
-              onGit={refreshGit}
-            />
-          ) : null}
           {view === "datasets" ? <DatasetView key={workspace} onError={setError} /> : null}
           {view === "experiments" ? <ExperimentView key={workspace} onError={setError} /> : null}
           {view === "registry" ? <RegistryView key={workspace} onError={setError} /> : null}
@@ -781,20 +824,26 @@ export default function App() {
           />
         ) : null}
           <RightPanel
+            tabs={panelTabs}
             tab={panelTab}
             menu={panelMenu}
             projectOpen={projectOpen}
             workspace={workspace}
+            openedFile={openedFile}
             branch={branchLabel}
             remote={remote}
             gitFiles={gitFiles}
             channels={channels}
             model={agentLabel}
-            onTab={(tab) => { setPanelTab(tab); setPanelMenu(false); }}
+            onSelectTab={(next) => { setPanelTab(next); setPanelMenu(false); }}
+            onOpenTab={openPanelTab}
+            onCloseTab={closePanelTab}
             onMenu={() => setPanelMenu((value) => !value)}
             onCloseMenu={() => setPanelMenu(false)}
             onMinimize={() => setPanel(false)}
-            onOpenFile={(path) => { setOpenedFile(path); showView("workspace"); }}
+            onSelectFile={setOpenedFile}
+            onOpenFile={(path) => { setOpenedFile(path); openPanelTab("code"); }}
+            onGit={refreshGit}
             onError={setError}
           />
         </aside>
@@ -818,7 +867,7 @@ const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 520;
 const PANEL_DEFAULT = 292;
 const PANEL_MIN = 220;
-const PANEL_MAX = 560;
+const PANEL_MAX = 960;
 const CENTER_MIN = 320;
 
 function readStoredWidth(key: string, fallback: number, min: number, max: number) {
@@ -929,10 +978,11 @@ function ResizeHandle({
 
 function panelItems(t: ReturnType<typeof useI18n>["t"]): { id: PanelTab; label: string; key: string }[] {
   return [
-    { id: "browser", label: t("browser"), key: "B" },
-    { id: "terminal", label: t("terminal"), key: "T" },
+    { id: "code", label: t("code"), key: "C" },
     { id: "files", label: t("files"), key: "F" },
     { id: "diff", label: t("diff"), key: "D" },
+    { id: "terminal", label: t("terminal"), key: "T" },
+    { id: "browser", label: t("browser"), key: "B" },
     { id: "pull", label: t("pullRequest"), key: "P" },
     { id: "linked", label: t("linkedItems"), key: "L" },
     { id: "device", label: t("device"), key: "M" },
@@ -942,36 +992,48 @@ function panelItems(t: ReturnType<typeof useI18n>["t"]): { id: PanelTab; label: 
 }
 
 function RightPanel({
+  tabs,
   tab,
   menu,
   projectOpen,
   workspace,
+  openedFile,
   branch,
   remote,
   gitFiles,
   channels,
   model,
-  onTab,
+  onSelectTab,
+  onOpenTab,
+  onCloseTab,
   onMenu,
   onCloseMenu,
   onMinimize,
+  onSelectFile,
   onOpenFile,
+  onGit,
   onError,
 }: {
+  tabs: PanelTab[];
   tab: PanelTab;
   menu: boolean;
   projectOpen: boolean;
   workspace: string;
+  openedFile: string;
   branch: string;
   remote: string | null;
   gitFiles: { path: string; status: string }[];
   channels: { id: string; name: string; status: string }[];
   model: string;
-  onTab: (tab: PanelTab) => void;
+  onSelectTab: (tab: PanelTab) => void;
+  onOpenTab: (tab: PanelTab) => void;
+  onCloseTab: (tab: PanelTab) => void;
   onMenu: () => void;
   onCloseMenu: () => void;
   onMinimize: () => void;
+  onSelectFile: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onGit: () => void;
   onError: (value: string) => void;
 }) {
   const { t } = useI18n();
@@ -985,7 +1047,6 @@ function RightPanel({
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [sideDraft, setSideDraft] = useState("");
   const [sideMessages, setSideMessages] = useState<string[]>([]);
-  const current = items.find((item) => item.id === tab) || items[3];
 
   useEffect(() => {
     if (!projectOpen) {
@@ -1000,7 +1061,7 @@ function RightPanel({
     api<{ pull_request: { title: string; url: string; state: string; number: number } | null }>("/api/git/pull-request")
       .then((data) => setPull(data.pull_request))
       .catch((err: Error) => onError(err.message));
-  }, [projectOpen, tab, onError, gitFiles]);
+  }, [projectOpen, workspace, tab, onError, gitFiles]);
 
   useEffect(() => {
     api<{ host: string; os: string; arch: string; workspace: string }>("/api/device")
@@ -1011,23 +1072,78 @@ function RightPanel({
   return (
     <div className="right-panel" onClick={onCloseMenu}>
       <div className="right-head">
-        <button className="right-tab" onClick={(event) => { event.stopPropagation(); onMenu(); }}>
-          <span>{current.label}</span>
-        </button>
-        <button className="icon-btn" title={t("panels")} onClick={(event) => { event.stopPropagation(); onMenu(); }}><Plus size={15} /></button>
-        <button className="icon-btn" title={t("minimize")} onClick={onMinimize}><PanelRight size={15} /></button>
+        <div className="right-tabs" role="tablist">
+          {tabs.map((id) => {
+            const info = items.find((item) => item.id === id);
+            if (!info) return null;
+            return (
+              <div
+                key={id}
+                role="tab"
+                aria-selected={tab === id}
+                className={`right-tab-item ${tab === id ? "active" : ""}`}
+                onClick={() => onSelectTab(id)}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    onCloseTab(id);
+                  }
+                }}
+              >
+                <span className="right-tab-label">{info.label}</span>
+                <button
+                  type="button"
+                  className="right-tab-close"
+                  aria-label={`Close ${info.label}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCloseTab(id);
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="right-head-actions">
+          <button
+            className={`icon-btn ${menu ? "on" : ""}`}
+            title={t("panels")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMenu();
+            }}
+          >
+            <Plus size={15} />
+          </button>
+          <button className="icon-btn" title={t("minimize")} onClick={onMinimize}>
+            <PanelRight size={15} />
+          </button>
+        </div>
       </div>
       {menu ? (
         <div className="right-menu" onClick={(event) => event.stopPropagation()}>
           {items.map((item) => (
-            <button key={item.id} className={tab === item.id ? "on" : ""} onClick={() => onTab(item.id)}>
+            <button
+              key={item.id}
+              className={tab === item.id ? "on" : tabs.includes(item.id) ? "opened" : ""}
+              onClick={() => onOpenTab(item.id)}
+            >
               <span>{item.label}</span>
               <kbd>{item.key}</kbd>
             </button>
           ))}
         </div>
       ) : null}
-      <div className="right-body">
+      <div className={`right-body ${tab === "code" || tab === "terminal" ? "flush" : ""}`}>
+        {tab === "code" ? (
+          !projectOpen ? (
+            <p className="right-empty">{t("openFolderFiles")}</p>
+          ) : (
+            <CodePane key={workspace} initialFile={openedFile} onSelectFile={onSelectFile} onError={onError} onGit={onGit} />
+          )
+        ) : null}
         {tab === "diff" ? (
           !projectOpen || (changes.length === 0 && gitFiles.length === 0) ? (
             <p className="right-empty">{t("noChanges")}</p>
@@ -1075,7 +1191,7 @@ function RightPanel({
           !projectOpen || !tree ? (
             <p className="right-empty">{t("openFolderFiles")}</p>
           ) : (
-            <PanelFileTree node={tree} onOpen={onOpenFile} />
+            <PanelFileTree node={tree} openPath={openedFile} onOpen={onOpenFile} />
           )
         ) : null}
         {tab === "terminal" ? <TerminalPane embedded /> : null}
@@ -1136,8 +1252,8 @@ function RightPanel({
   );
 }
 
-function PanelFileTree({ node, onOpen }: { node: FileNode; onOpen: (path: string) => void }) {
-  return <TreeView node={node} openPath="" onOpen={onOpen} />;
+function PanelFileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
+  return <TreeView node={node} openPath={openPath} onOpen={onOpen} />;
 }
 
 function fileIcon(name: string) {
@@ -1616,7 +1732,7 @@ function firstReadableFile(node: FileNode): string | null {
   return walk(node) || fallback;
 }
 
-function WorkspaceView({
+function CodePane({
   initialFile,
   onSelectFile,
   onError,
@@ -1629,16 +1745,15 @@ function WorkspaceView({
 }) {
   const { t } = useI18n();
   const [tree, setTree] = useState<FileNode | null>(null);
+  const [showTree, setShowTree] = useState(false);
   const [openPath, setOpenPath] = useState(initialFile);
   const [content, setContent] = useState("");
   const [binary, setBinary] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [fileSize, setFileSize] = useState<number | null>(null);
   const [language, setLanguage] = useState("python");
-  const [venv, setVenv] = useState<{ exists: boolean; python: string } | null>(null);
   const [notebooks, setNotebooks] = useState<string[]>([]);
   const [notebook, setNotebook] = useState<{ path: string; cells: { index: number; cell_type: string; source: string; outputs: string[] }[] } | null>(null);
-  const [pkg, setPkg] = useState("numpy");
   const [tab, setTab] = useState<"editor" | "notebook">("editor");
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -1648,13 +1763,11 @@ function WorkspaceView({
 
   async function refresh(): Promise<FileNode | null> {
     try {
-      const [files, env, nbs] = await Promise.all([
+      const [files, nbs] = await Promise.all([
         api<FileNode>("/api/files"),
-        api<{ exists: boolean; python: string }>("/api/venv"),
         api<string[]>("/api/notebooks"),
       ]);
       setTree(files);
-      setVenv(env);
       setNotebooks(nbs);
       onGit();
       return files;
@@ -1739,60 +1852,56 @@ function WorkspaceView({
   }, [initialFile]);
 
   return (
-    <section className="workspace">
-      <div className="filepane">
-        <div className="toolbar">
-          <strong>{t("files")}</strong>
-          <button className="ghost" onClick={() => refresh()}>{t("refresh")}</button>
-        </div>
-        {tree ? <FileTree node={tree} openPath={openPath} onOpen={openFile} /> : <p className="muted">{t("noFiles")}</p>}
-        <div className="venv-box">
-          <p className="muted">{venv?.exists ? venv.python : t("venvMissing")}</p>
-          <button className="ghost" onClick={async () => setVenv(await api("/api/venv", { method: "POST" }))}>{t("createVenv")}</button>
-          <input value={pkg} onChange={(e) => setPkg(e.target.value)} />
-          <button
-            className="ghost"
-            onClick={async () => {
-              try {
-                setVenv(await api("/api/venv/install", { method: "POST", body: JSON.stringify({ packages: pkg.split(/\s+/).filter(Boolean) }) }));
-              } catch (err) {
-                onError((err as Error).message);
-              }
-            }}
-          >
-            {t("install")}
-          </button>
-        </div>
+    <section className="code-pane">
+      <div className="code-pane-bar">
+        <button
+          className={`icon-btn ${showTree ? "on" : ""}`}
+          title={t("files")}
+          onClick={() => setShowTree((value) => !value)}
+        >
+          <Folder size={13} />
+        </button>
+        <button className={`chip code-file-chip ${tab === "editor" ? "on" : ""}`} title={openPath} onClick={() => setTab("editor")}>
+          {openPath || t("noFiles")}
+        </button>
+        <button
+          className={`chip ${tab === "notebook" ? "on" : ""}`}
+          onClick={() => {
+            setTab("notebook");
+            if (!notebook && notebooks[0]) openFile(notebooks[0]);
+          }}
+        >
+          {t("notebooks")}
+        </button>
+        <button
+          className="ghost"
+          disabled={!openPath || binary || truncated}
+          onClick={async () => {
+            try {
+              await api("/api/files/write", { method: "POST", body: JSON.stringify({ path: openPath, content }) });
+              onGit();
+            } catch (err) {
+              onError((err as Error).message);
+            }
+          }}
+        >
+          {t("save")}
+        </button>
       </div>
-      <div className="editorpane">
-        <div className="tabs">
-          <button className={`chip ${tab === "editor" ? "on" : ""}`} onClick={() => setTab("editor")}>{openPath || t("noFiles")}</button>
-          <button
-            className={`chip ${tab === "notebook" ? "on" : ""}`}
-            onClick={() => {
-              setTab("notebook");
-              if (!notebook && notebooks[0]) openFile(notebooks[0]);
-            }}
-          >
-            {t("notebooks")}
-          </button>
-          <button
-            className="ghost"
-            disabled={!openPath || binary || truncated}
-            onClick={async () => {
-              try {
-                await api("/api/files/write", { method: "POST", body: JSON.stringify({ path: openPath, content }) });
-              } catch (err) {
-                onError((err as Error).message);
-              }
-            }}
-          >
-            {t("save")}
-          </button>
-          <button className="solid" onClick={async () => {
-            try { await api("/api/train/sample", { method: "POST" }); } catch (err) { onError((err as Error).message); }
-          }}>{t("trainSample")}</button>
+      {showTree ? (
+        <div className="code-tree-drawer">
+          <div className="toolbar">
+            <strong>{t("files")}</strong>
+            <button className="ghost" onClick={() => refresh()}>{t("refresh")}</button>
+          </div>
+          {tree ? (
+            <FileTree node={tree} openPath={openPath} onOpen={(path) => { openFile(path); setShowTree(false); }} />
+          ) : (
+            <p className="muted">{t("noFiles")}</p>
+          )}
         </div>
+      ) : null}
+      <div className="code-pane-body">
         {tab === "editor" && !openPath ? (
           <div className="binary-note">{t("noFiles")}</div>
         ) : tab === "editor" && binary ? (
