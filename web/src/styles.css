@@ -344,11 +344,22 @@ body.resizing-panels .termhost {
 }
 .top-actions { display: flex; gap: 2px; }
 .banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 8px 14px;
   background: #2a1212;
   color: #fecaca;
   border-bottom: 1px solid var(--border);
 }
+.banner-close {
+  width: 22px;
+  height: 22px;
+  color: #fecaca;
+  flex-shrink: 0;
+}
+.banner-close:hover { background: rgb(255 255 255 / 10%); }
 
 .canvas {
   flex: 1;

@@ -51,11 +51,12 @@ pub fn language_for(path: &str) -> Option<String> {
 }
 
 pub fn tree(root: &Path, rel: &str, depth: usize) -> Result<FileNode> {
-    let start = resolve_under(root, rel)?;
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let start = resolve_under(&root_canon, rel)?;
     if !start.exists() {
         return Err(EngineError::msg("caminho não encontrado"));
     }
-    Ok(build_node(root, &start, depth))
+    Ok(build_node(&root_canon, &start, depth))
 }
 
 fn build_node(root: &Path, path: &Path, depth: usize) -> FileNode {
@@ -160,12 +161,13 @@ pub fn delete_entry(root: &Path, rel: &str) -> Result<()> {
 }
 
 pub fn list_by_ext(root: &Path, exts: &[&str]) -> Result<Vec<String>> {
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut out = Vec::new();
-    for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(&root_canon).into_iter().filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;
         }
-        let rel = rel_from_root(root, entry.path());
+        let rel = rel_from_root(&root_canon, entry.path());
         if rel.split('/').any(|part| SKIP.contains(&part) || part.starts_with('.')) {
             continue;
         }

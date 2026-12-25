@@ -29,6 +29,7 @@ import {
   Settings,
   SquarePen,
   TerminalSquare,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -138,7 +139,7 @@ export default function App() {
   const [repoPopup, setRepoPopup] = useState(false);
   const [openMenu, setOpenMenu] = useState(false);
   const [activityTick, setActivityTick] = useState(0);
-  const [openedFile, setOpenedFile] = useState("train.py");
+  const [openedFile, setOpenedFile] = useState("");
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -315,6 +316,7 @@ export default function App() {
     const switched = opened.path !== workspace;
     await markOpened(opened.path);
     if (switched) {
+      setOpenedFile("");
       setChatId(null);
       setMessages([]);
     }
@@ -345,7 +347,13 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({ url, host_id: hostId }),
       });
+      const switched = opened.path !== workspace;
+      setOpenedFile("");
       await markOpened(opened.path);
+      if (switched) {
+        setChatId(null);
+        setMessages([]);
+      }
       setView(mode === "training" ? "experiments" : mode === "dataset" ? "datasets" : "chat");
     } catch (err) {
       setError((err as Error).message);
@@ -356,11 +364,13 @@ export default function App() {
     setMode(next);
     setView("chat");
     setRepoPopup(false);
+    setError("");
   }
 
   function showView(next: View) {
     setView(next);
     setPanel(false);
+    setError("");
   }
 
   async function ensureChat() {
@@ -377,6 +387,7 @@ export default function App() {
   async function send(text = draft) {
     const question = text.trim();
     if (!question || busy) return;
+    setError("");
     if (!canChat) {
       showView("providers");
       setError(t("connectProviderSend"));
@@ -410,10 +421,13 @@ export default function App() {
   }
 
   async function openChat(id: string) {
+    setError("");
     try {
       const data = await api<{ chat: ChatItem; messages: ChatMessage[] }>(`/api/chats/${id}`);
       if (data.chat.project_path && (!projectOpen || data.chat.project_path !== workspace)) {
+        const switched = data.chat.project_path !== workspace;
         const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: data.chat.project_path }) });
+        if (switched) setOpenedFile("");
         await markOpened(opened.path);
       }
       setChatId(id);
@@ -446,6 +460,7 @@ export default function App() {
     setMessages([]);
     showView("chat");
     setDraft("");
+    setError("");
   }
 
   function renderThread(chat: ChatItem) {
@@ -621,7 +636,14 @@ export default function App() {
             ) : null}
           </div>
         </header>
-        {error ? <div className="banner">{translateError(error, locale)}</div> : null}
+        {error ? (
+          <div className="banner">
+            <span>{translateError(error, locale)}</span>
+            <button className="icon-btn banner-close" type="button" onClick={() => setError("")} aria-label="Close">
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
         <div className="canvas">
           {view === "chat" ? (
             <div className="chat-stage">
@@ -716,11 +738,19 @@ export default function App() {
               </div>
             </div>
           ) : null}
-          {view === "workspace" ? <WorkspaceView key={`${workspace}:${openedFile}`} initialFile={openedFile} onError={setError} onGit={refreshGit} /> : null}
-          {view === "datasets" ? <DatasetView onError={setError} /> : null}
-          {view === "experiments" ? <ExperimentView onError={setError} /> : null}
-          {view === "registry" ? <RegistryView onError={setError} /> : null}
-          {view === "pipelines" ? <PipelineView onError={setError} /> : null}
+          {view === "workspace" ? (
+            <WorkspaceView
+              key={workspace}
+              initialFile={openedFile}
+              onSelectFile={setOpenedFile}
+              onError={setError}
+              onGit={refreshGit}
+            />
+          ) : null}
+          {view === "datasets" ? <DatasetView key={workspace} onError={setError} /> : null}
+          {view === "experiments" ? <ExperimentView key={workspace} onError={setError} /> : null}
+          {view === "registry" ? <RegistryView key={workspace} onError={setError} /> : null}
+          {view === "pipelines" ? <PipelineView key={workspace} onError={setError} /> : null}
           {view === "pulls" ? <ActivityView kind="pulls" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
           {view === "issues" ? <ActivityView kind="issues" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
           {view === "providers" ? (
@@ -1550,7 +1580,46 @@ function RepoPopup({
   );
 }
 
-function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; onError: (value: string) => void; onGit: () => void }) {
+const BINARY_EXTS = new Set([
+  "joblib", "pkl", "pickle", "pt", "pth", "onnx", "h5", "hdf5", "bin",
+  "zip", "gz", "tar", "png", "jpg", "jpeg", "gif", "webp", "ico", "pdf",
+  "parquet", "db", "sqlite", "sqlite3", "pyc", "so", "dylib", "dll", "exe",
+]);
+
+function firstReadableFile(node: FileNode): string | null {
+  const preferred = ["README.md", "readme.md", "train.py", "main.py", "app.py"];
+  for (const name of preferred) {
+    const match = node.children.find((child) => child.kind === "file" && child.name === name);
+    if (match) return match.path;
+  }
+  let fallback: string | null = null;
+  function walk(item: FileNode): string | null {
+    if (item.kind === "file") {
+      if (!fallback) fallback = item.path;
+      const ext = item.name.includes(".") ? item.name.split(".").pop()?.toLowerCase() || "" : "";
+      if (!BINARY_EXTS.has(ext)) return item.path;
+      return null;
+    }
+    for (const child of item.children) {
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  }
+  return walk(node) || fallback;
+}
+
+function WorkspaceView({
+  initialFile,
+  onSelectFile,
+  onError,
+  onGit,
+}: {
+  initialFile: string;
+  onSelectFile: (path: string) => void;
+  onError: (value: string) => void;
+  onGit: () => void;
+}) {
   const { t } = useI18n();
   const [tree, setTree] = useState<FileNode | null>(null);
   const [openPath, setOpenPath] = useState(initialFile);
@@ -1564,8 +1633,11 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
   const [tab, setTab] = useState<"editor" | "notebook">("editor");
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
+  const didMountRef = useRef(false);
 
-  async function refresh() {
+  async function refresh(): Promise<FileNode | null> {
     try {
       const [files, env, nbs] = await Promise.all([
         api<FileNode>("/api/files"),
@@ -1576,35 +1648,76 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
       setVenv(env);
       setNotebooks(nbs);
       onGit();
+      return files;
     } catch (err) {
       onError((err as Error).message);
+      return null;
     }
   }
 
-  async function openFile(path: string, initial = false) {
+  async function openFile(path: string, initial = false, fallbackTree?: FileNode | null) {
+    if (!path) return;
     try {
       if (path.endsWith(".ipynb")) {
         const nb = await api<typeof notebook>(`/api/notebooks/load?path=${encodeURIComponent(path)}`);
         setNotebook(nb);
         setTab("notebook");
+        onError("");
         return;
       }
       const file = await api<{ path: string; content: string; language?: string; binary?: boolean }>(
         `/api/files/read?path=${encodeURIComponent(path)}`,
       );
+      openPathRef.current = file.path;
       setOpenPath(file.path);
       setBinary(!!file.binary);
       setContent(file.content);
       setLanguage(file.language || "plaintext");
+      onSelectFile(file.path);
+      onError("");
       if (!initial || tabRef.current === "editor") setTab("editor");
     } catch (err) {
+      if (initial) {
+        const fallback = fallbackTree ? firstReadableFile(fallbackTree) : null;
+        if (fallback && fallback !== path) {
+          await openFile(fallback, false);
+          return;
+        }
+        openPathRef.current = "";
+        setOpenPath("");
+        setContent("");
+        setBinary(false);
+        onSelectFile("");
+        return;
+      }
       onError((err as Error).message);
     }
   }
 
   useEffect(() => {
-    refresh();
-    openFile(initialFile, true);
+    let cancelled = false;
+    refresh().then((files) => {
+      if (cancelled) return;
+      if (initialFile) {
+        openFile(initialFile, true, files);
+      } else if (files) {
+        const first = firstReadableFile(files);
+        if (first) openFile(first, true, files);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    if (initialFile && initialFile !== openPathRef.current) {
+      openFile(initialFile, true);
+    }
   }, [initialFile]);
 
   return (
@@ -1635,7 +1748,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
       </div>
       <div className="editorpane">
         <div className="tabs">
-          <button className={`chip ${tab === "editor" ? "on" : ""}`} onClick={() => setTab("editor")}>{openPath}</button>
+          <button className={`chip ${tab === "editor" ? "on" : ""}`} onClick={() => setTab("editor")}>{openPath || t("noFiles")}</button>
           <button
             className={`chip ${tab === "notebook" ? "on" : ""}`}
             onClick={() => {
@@ -1647,6 +1760,7 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
           </button>
           <button
             className="ghost"
+            disabled={!openPath || binary}
             onClick={async () => {
               try {
                 await api("/api/files/write", { method: "POST", body: JSON.stringify({ path: openPath, content }) });
@@ -1661,7 +1775,9 @@ function WorkspaceView({ initialFile, onError, onGit }: { initialFile: string; o
             try { await api("/api/train/sample", { method: "POST" }); } catch (err) { onError((err as Error).message); }
           }}>{t("trainSample")}</button>
         </div>
-        {tab === "editor" && binary ? (
+        {tab === "editor" && !openPath ? (
+          <div className="binary-note">{t("noFiles")}</div>
+        ) : tab === "editor" && binary ? (
           <div className="binary-note">{t("binaryFile")}</div>
         ) : tab === "editor" ? (
           <Editor
@@ -1759,6 +1875,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
 
   async function load(path: string) {
     setSelected(path);
+    onError("");
     try {
       const [preview, prof, correlation, outlierRows] = await Promise.all([
         api<Table>(`/api/datasets/preview?path=${encodeURIComponent(path)}`),
