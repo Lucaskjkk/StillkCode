@@ -498,7 +498,7 @@ impl Store {
     }
 
     fn normalize_project_paths(&self) -> Result<()> {
-        let projects = self.list_projects()?;
+        let projects = self.list_projects_raw()?;
         let mut kept: Vec<(String, String, String)> = Vec::new();
         for project in projects {
             let normalized = crate::paths::display_path(Path::new(&project.path));
@@ -527,7 +527,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn list_projects(&self) -> Result<Vec<Project>> {
+    fn list_projects_raw(&self) -> Result<Vec<Project>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, path, language, created_at, last_opened_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC",
         )?;
@@ -542,6 +542,11 @@ impl Store {
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<Project>> {
+        self.normalize_project_paths()?;
+        self.list_projects_raw()
     }
 
     pub fn upsert_project(&self, name: &str, path: &str, language: &str) -> Result<Project> {

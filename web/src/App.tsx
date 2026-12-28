@@ -343,17 +343,20 @@ export default function App() {
     `${chat.title} ${chat.mode} ${chat.model} ${chat.branch || ""}`.toLowerCase().includes(query.toLowerCase()),
   );
   const matchesQuery = (text: string) => text.toLowerCase().includes(query.toLowerCase());
+  const uniqueProjects = projects.filter((project, index) =>
+    projects.findIndex((item) => samePath(item.path, project.path)) === index,
+  );
   const knownProjects: ProjectItem[] =
-    projectOpen && workspace && !projects.some((project) => project.path === workspace)
-      ? [{ id: `current:${workspace}`, name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace, path: workspace, language: "" }, ...projects]
-      : projects;
+    projectOpen && workspace && !uniqueProjects.some((project) => samePath(project.path, workspace))
+      ? [{ id: `current:${workspace}`, name: workspace.split(/[\\/]/).filter(Boolean).pop() || workspace, path: workspace, language: "" }, ...uniqueProjects]
+      : uniqueProjects;
   const projectGroups = knownProjects
     .map((project) => ({
       project,
-      chats: visibleChats.filter((chat) => chat.project_path === project.path),
+      chats: visibleChats.filter((chat) => samePath(chat.project_path, project.path)),
     }))
     .filter((group) => !query.trim() || group.chats.length > 0 || matchesQuery(group.project.name));
-  const looseChats = visibleChats.filter((chat) => !knownProjects.some((project) => project.path === chat.project_path));
+  const looseChats = visibleChats.filter((chat) => !knownProjects.some((project) => samePath(project.path, chat.project_path)));
   const projectName = workspace.split(/[\\/]/).filter(Boolean).pop() || t("project");
   const added = gitFiles.filter((file) => /A|\?\?|added/i.test(file.status)).length;
   const removed = gitFiles.filter((file) => /D|deleted/i.test(file.status)).length;
@@ -549,7 +552,7 @@ export default function App() {
     return (
       <button
         key={chat.id}
-        className={`thread mode-${chat.mode} ${chatId === chat.id ? "active" : ""}`}
+        className={`thread mode-${chat.mode} ${view === "chat" && chatId === chat.id ? "active" : ""}`}
         onClick={() => openChat(chat.id)}
       >
         <strong>{isDefaultChatTitle(chat.title) ? t("newChat") : chat.title}</strong>
@@ -638,7 +641,7 @@ export default function App() {
                 </button>
                 {projectChats.map((chat) => renderThread(chat))}
                 {active && projectChats.length === 0 ? (
-                  <button className="thread thread-new" onClick={startChat}>
+                  <button className={`thread thread-new ${view === "chat" && !chatId && active ? "active" : ""}`} onClick={startChat}>
                     <span className="muted"><SquarePen size={12} /> {t("newChat")}</span>
                   </button>
                 ) : null}

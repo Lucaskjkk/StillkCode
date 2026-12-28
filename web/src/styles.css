@@ -167,7 +167,11 @@ body.resizing-panels .termhost {
   color: inherit;
 }
 .thread:hover { background: rgb(255 255 255 / 5%); }
-.thread.active { background: rgb(255 255 255 / 7%); }
+.thread.active {
+  background: #2a3140;
+  color: var(--foreground);
+}
+.thread.active strong { color: #f3f5f8; }
 .thread-top, .thread-bottom {
   display: flex;
   align-items: center;
@@ -1103,6 +1107,13 @@ pre {
 
 /* sidebar: projects + chats/branch */
 .proj-group { margin-bottom: 6px; }
+.proj-group.active {
+  margin-left: 0;
+  padding: 3px 3px 5px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 3.5%);
+  box-shadow: inset 2px 0 0 #d5d8de;
+}
 .proj-head {
   width: 100%;
   display: flex;
@@ -1119,7 +1130,10 @@ pre {
 }
 .proj-head:hover { background: rgb(255 255 255 / 5%); }
 .proj-head.static:hover { background: transparent; }
-.proj-group.active > .proj-head { color: var(--foreground); }
+.proj-group.active > .proj-head {
+  color: var(--foreground);
+  background: rgb(255 255 255 / 6%);
+}
 .proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-pill {
   display: inline-flex;
