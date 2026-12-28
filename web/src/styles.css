@@ -740,6 +740,21 @@ body.resizing-panels .termhost {
   color: var(--muted-foreground);
 }
 .right-stack { display: grid; gap: 8px; }
+.agents-panel textarea.field { min-height: 84px; resize: vertical; }
+.agent-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #101218;
+}
+.agent-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.agent-card pre { margin: 0; max-height: 180px; }
+.agent-status { font-size: 11px; color: var(--muted-foreground); }
+.agent-status.running { color: var(--warning); }
+.agent-status.done { color: var(--success); }
+.agent-status.error { color: var(--error); }
 .right-stack input, .side-chat input {
   height: 32px;
   border: 1px solid var(--input);

@@ -67,6 +67,16 @@ type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_
 type ProjectItem = { id: string; name: string; path: string; language: string; last_opened_at?: string | null };
 type GitChange = { path: string; status: string; additions: number; deletions: number; patch: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
+type AgentRun = {
+  id: string;
+  title: string;
+  task: string;
+  provider: string;
+  status: string;
+  result: string;
+  files: string[];
+  error: string;
+};
 type ProviderItem = {
   id: string;
   kind: string;
@@ -81,8 +91,25 @@ type ProviderItem = {
 type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
 type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
+function samePath(left?: string | null, right?: string | null) {
+  const normalize = (value?: string | null) => (value || "")
+    .trim()
+    .replace(/^\\\\\?\\/, "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  return Boolean(left && right) && normalize(left) === normalize(right);
+}
+
+function providerReady(item: ProviderItem) {
+  if (!item.enabled) return false;
+  if (item.has_key || item.kind === "ollama") return true;
+  const url = item.base_url.toLowerCase();
+  return url.includes("127.0.0.1") || url.includes("localhost");
+}
+
 function connectedProvidersOf(providers: ProviderItem[]) {
-  return providers.filter((item) => item.enabled);
+  return providers.filter(providerReady);
 }
 
 function chatAgentLabel(providers: ProviderItem[], model: string, connectLabel: string) {
@@ -467,6 +494,7 @@ export default function App() {
       await refreshProjects();
       await refreshProviders();
       if (mode === "training") await refreshSide();
+      await refreshGit();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -478,8 +506,8 @@ export default function App() {
     setError("");
     try {
       const data = await api<{ chat: ChatItem; messages: ChatMessage[] }>(`/api/chats/${id}`);
-      if (data.chat.project_path && (!projectOpen || data.chat.project_path !== workspace)) {
-        const switched = data.chat.project_path !== workspace;
+      if (data.chat.project_path && (!projectOpen || !samePath(data.chat.project_path, workspace))) {
+        const switched = !samePath(data.chat.project_path, workspace);
         const opened = await api<{ path: string }>("/api/workspace", { method: "POST", body: JSON.stringify({ path: data.chat.project_path }) });
         if (switched) setOpenedFile("");
         await markOpened(opened.path);
@@ -598,7 +626,7 @@ export default function App() {
             <p className="empty-chats">{t("emptyChats")}</p>
           ) : null}
           {projectGroups.map(({ project, chats: projectChats }) => {
-            const active = projectOpen && project.path === workspace;
+            const active = projectOpen && samePath(project.path, workspace);
             return (
               <div key={project.id} className={`proj-group ${active ? "active" : ""}`}>
                 <button className="proj-head" title={project.path} onClick={() => openFolderPath(project.path).catch((err: Error) => setError(err.message))}>
@@ -846,6 +874,9 @@ export default function App() {
             onOpenFile={(path) => { setOpenedFile(path); openPanelTab("code"); }}
             onGit={refreshGit}
             onError={setError}
+            canChat={canChat}
+            providerName={agentLabel}
+            onNeedProvider={() => showView("providers")}
           />
         </aside>
 
@@ -1021,6 +1052,9 @@ function RightPanel({
   onOpenFile,
   onGit,
   onError,
+  canChat,
+  providerName,
+  onNeedProvider,
 }: {
   tabs: PanelTab[];
   tab: PanelTab;
@@ -1043,6 +1077,9 @@ function RightPanel({
   onOpenFile: (path: string) => void;
   onGit: () => void;
   onError: (value: string) => void;
+  canChat: boolean;
+  providerName: string;
+  onNeedProvider: () => void;
 }) {
   const { t } = useI18n();
   const items = panelItems(t);
@@ -1055,6 +1092,10 @@ function RightPanel({
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [sideDraft, setSideDraft] = useState("");
   const [sideMessages, setSideMessages] = useState<string[]>([]);
+  const [agentDraft, setAgentDraft] = useState("");
+  const [agents, setAgents] = useState<AgentRun[]>([]);
+  const [startingAgents, setStartingAgents] = useState(false);
+  const finishedAgents = useRef("");
 
   useEffect(() => {
     if (!projectOpen) {
@@ -1076,6 +1117,33 @@ function RightPanel({
       .then(setDevice)
       .catch((err: Error) => onError(err.message));
   }, [onError, workspace]);
+
+  useEffect(() => {
+    if (!projectOpen) {
+      setAgents([]);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      api<AgentRun[]>("/api/agents")
+        .then((items) => {
+          if (cancelled) return;
+          setAgents(items);
+          const signature = items.filter((item) => item.status !== "running").map((item) => `${item.id}:${item.files.join(",")}`).join("|");
+          if (signature && signature !== finishedAgents.current) {
+            finishedAgents.current = signature;
+            onGit();
+          }
+        })
+        .catch((err: Error) => onError(err.message));
+    };
+    load();
+    const timer = window.setInterval(load, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [projectOpen, workspace, onError]);
 
   return (
     <div className="right-panel" onClick={onCloseMenu}>
@@ -1237,7 +1305,62 @@ function RightPanel({
             <div className="panel-row"><span className="label">{t("workspace")}</span><span>{projectOpen ? (workspace || device?.workspace) : t("none")}</span></div>
           </div>
         ) : null}
-        {tab === "agents" ? <p className="right-empty">{t("noAgents")}</p> : null}
+        {tab === "agents" ? (
+          <div className="right-stack agents-panel">
+            {!projectOpen ? <p className="right-empty">{t("openProjectForAgents")}</p> : null}
+            {projectOpen && !canChat ? (
+              <button className="ghost" type="button" onClick={onNeedProvider}>{t("connectAgentFirst")}</button>
+            ) : null}
+            {projectOpen && canChat ? (
+              <>
+                <textarea
+                  className="field"
+                  value={agentDraft}
+                  onChange={(event) => setAgentDraft(event.target.value)}
+                  placeholder={t("featureLines")}
+                  rows={4}
+                />
+                <button
+                  className="solid"
+                  type="button"
+                  disabled={startingAgents || !agentDraft.trim()}
+                  onClick={async () => {
+                    const tasks = agentDraft.split("\n").map((line) => line.trim()).filter(Boolean);
+                    if (tasks.length === 0) return;
+                    setStartingAgents(true);
+                    try {
+                      await api("/api/agents", {
+                        method: "POST",
+                        body: JSON.stringify({ tasks, provider: providerName }),
+                      });
+                      setAgentDraft("");
+                      setAgents(await api<AgentRun[]>("/api/agents"));
+                    } catch (err) {
+                      onError((err as Error).message);
+                    } finally {
+                      setStartingAgents(false);
+                    }
+                  }}
+                >{t("runFeatures")}</button>
+              </>
+            ) : null}
+            {agents.length === 0 && projectOpen ? <p className="muted">{t("noAgents")}</p> : null}
+            {agents.map((agent) => (
+              <article key={agent.id} className="agent-card">
+                <div className="agent-card-top">
+                  <strong>{agent.title}</strong>
+                  <span className={`agent-status ${agent.status}`}>
+                    {agent.status === "running" ? t("agentRunning") : agent.status === "done" ? t("agentDone") : t("agentError")}
+                  </span>
+                </div>
+                <div className="muted">{agent.provider}</div>
+                {agent.error ? <p className="bad">{agent.error}</p> : null}
+                {agent.result ? <pre>{agent.result}</pre> : null}
+                {agent.files.length > 0 ? <div className="muted">{agent.files.join(", ")}</div> : null}
+              </article>
+            ))}
+          </div>
+        ) : null}
         {tab === "sidechat" ? (
           <div className="right-stack side-chat">
             {sideMessages.length === 0 ? <p className="right-empty">{t("emptySideChat")}</p> : null}
@@ -1386,8 +1509,12 @@ function ProviderView({
       });
       setApiKey("");
       await onSaved(saved.name);
+      const checked = await api<{ status: string }>(`/api/providers/${saved.id}/check`, { method: "POST" });
+      setStatus(translateError(checked.status, locale));
+      setChecked(t("justNow"));
     } catch (err) {
       onError((err as Error).message);
+      await onChanged();
     }
   }
 
@@ -1457,7 +1584,7 @@ function ProviderView({
         <div className="providers-list">
           {rows.map((item) => {
             const saved = providers.find((entry) => entry.kind === item.kind);
-            const connected = Boolean(saved?.has_key || (saved && item.kind === "ollama"));
+            const connected = Boolean(saved && providerReady(saved));
             return (
               <button key={item.kind} className={`provider-item ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
                 <ProviderLogo kind={item.kind} />
