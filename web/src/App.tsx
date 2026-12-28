@@ -152,10 +152,14 @@ export default function App() {
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
-  const [panel, setPanel] = useState(() => window.innerWidth > 820);
-  const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebar(readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX), window.innerWidth > 820 ? PANEL_DEFAULT : 0));
-  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > 820 ? SIDEBAR_DEFAULT : 0));
+  const [sidebar, setSidebar] = useState(() => window.innerWidth > NARROW);
+  const [panel, setPanel] = useState(() => window.innerWidth >= 1280);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const stored = readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX);
+    const reserved = window.innerWidth > NARROW && window.innerWidth >= 1280 ? PANEL_DEFAULT : 0;
+    return clampSidebar(stored <= SIDEBAR_MIN ? SIDEBAR_DEFAULT : stored, reserved);
+  });
+  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > NARROW ? SIDEBAR_DEFAULT : 0));
   const [resizing, setResizing] = useState<"sidebar" | "panel" | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
@@ -387,7 +391,7 @@ export default function App() {
       setPanelTabs(["diff"]);
       setPanelTab("diff");
     }
-    setPanel(true);
+    if (window.innerWidth >= 1280) setPanel(true);
     setError("");
     setRepoPopup(false);
     setOpenMenu(false);
@@ -577,6 +581,7 @@ export default function App() {
       data-mode={mode}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
+      {sidebar || panelOpen ? <button className="scrim" type="button" aria-label="Close" onClick={() => { setSidebar(false); setPanel(false); }} /> : null}
       <aside className="sidebar">
         {sidebar ? (
           <ResizeHandle
@@ -695,20 +700,20 @@ export default function App() {
             <span>/</span>
             <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
           </div>
+          {projectOpen ? (
+            <div className="view-switch">
+              {([
+                ["chat", t("chat")],
+                ["datasets", t("data")],
+                ["experiments", t("train")],
+                ["registry", t("models")],
+                ["pipelines", t("deploy")],
+              ] as [View, string][]).map(([id, label]) => (
+                <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
+              ))}
+            </div>
+          ) : null}
           <div className="top-actions">
-            {projectOpen ? (
-              <div className="view-switch">
-                {([
-                  ["chat", t("chat")],
-                  ["datasets", t("data")],
-                  ["experiments", t("train")],
-                  ["registry", t("models")],
-                  ["pipelines", t("deploy")],
-                ] as [View, string][]).map(([id, label]) => (
-                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
-                ))}
-              </div>
-            ) : null}
             <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>{t("settings")}</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title={t("terminal")}>
               <TerminalSquare size={15} />
@@ -897,6 +902,7 @@ export default function App() {
   );
 }
 
+const NARROW = 1099;
 const SIDEBAR_DEFAULT = 280;
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 520;
@@ -921,7 +927,7 @@ function formatMetrics(metrics: unknown) {
 }
 
 function clampSidebar(width: number, otherWidth: number) {
-  const overlay = window.innerWidth <= 820;
+  const overlay = window.innerWidth <= NARROW;
   const reserved = overlay ? 0 : otherWidth;
   const cap = overlay ? Math.floor(window.innerWidth * 0.86) : SIDEBAR_MAX;
   const room = Math.max(SIDEBAR_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
@@ -929,7 +935,7 @@ function clampSidebar(width: number, otherWidth: number) {
 }
 
 function clampPanel(width: number, otherWidth: number) {
-  const narrow = window.innerWidth <= 820;
+  const narrow = window.innerWidth <= NARROW;
   const reserved = narrow ? 0 : otherWidth;
   const center = narrow ? 160 : CENTER_MIN;
   const room = Math.max(PANEL_MIN, window.innerWidth - reserved - center);
@@ -2223,7 +2229,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
         <article className="card">
           <h2>{t("nullsStats")}</h2>
           {profile ? (
-            <table>
+            <table className="num-table">
               <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th>{t("nulls")}</th><th>{t("mean")}</th><th>{t("deviation")}</th></tr></thead>
               <tbody>
                 {profile.columns_profile.map((col: any) => (
@@ -2241,7 +2247,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
         <article className="card">
           <h2>{t("correlation")}</h2>
           {corr ? (
-            <table>
+            <table className="num-table">
               <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name}>{name}</th>)}</tr></thead>
               <tbody>
                 {corr.columns.map((row: string, i: number) => (
@@ -2302,8 +2308,8 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
 
 function DataTable({ table }: { table: Table }) {
   return (
-    <div className="scroll">
-      <table>
+    <div className="scroll table-scroll">
+      <table className="num-table">
         <thead><tr>{table.columns.map((col) => <th key={col}>{col}</th>)}</tr></thead>
         <tbody>
           {table.rows.slice(0, 40).map((row, idx) => (
@@ -2344,14 +2350,18 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
         <article className="card">
           <h2>{t("history")}</h2>
           {runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
-          {runs.map((run) => (
-            <div key={run.id} className="runline">
-              <div>
-                <strong>{run.name}</strong>
-                <div className="muted">{run.status}</div>
+          {runs.map((run) => {
+            const accuracy = [...(run.metrics || [])].reverse().find((metric: { key: string }) => metric.key === "accuracy");
+            return (
+              <div key={run.id} className="runline">
+                <div>
+                  <strong>{run.name}</strong>
+                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                </div>
+                {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </article>
         <article className="card">
           <h2>{t("lossAccuracy")}</h2>
@@ -2391,11 +2401,14 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
   const versions = model?.versions ?? [];
   return (
     <section className="page">
-      <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
+      <div className="toolbar">
+        <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
+      </div>
       {models.length === 0 ? <p className="muted">{t("noModels")}</p> : null}
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
+          <div className="table-scroll">
           <table>
             <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th></th></tr></thead>
             <tbody>
@@ -2413,6 +2426,7 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
               ))}
             </tbody>
           </table>
+          </div>
         </article>
       ))}
       <article className="card">
@@ -2477,7 +2491,14 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
             await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
             await refresh();
           }}>{t("publishLatest")}</button>
-          <ul className="plain">{deployments.map((item) => <li key={item.id}>{item.name} · {item.status}</li>)}</ul>
+          <div className="deploy-list">
+            {deployments.map((item) => (
+              <div key={item.id} className="runline">
+                <strong>{item.name}</strong>
+                <span className="muted">{item.status}</span>
+              </div>
+            ))}
+          </div>
           <textarea className="field" value={features} onChange={(e) => setFeatures(e.target.value)} />
           <button className="ghost" onClick={async () => {
             const deployment = deployments[0];
