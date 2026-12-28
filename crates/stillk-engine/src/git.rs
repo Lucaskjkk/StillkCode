@@ -64,13 +64,13 @@ pub fn status(root: &Path) -> GitStatus {
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "main".into());
-    let porcelain = git(root, &["status", "--porcelain"]).unwrap_or_default();
+    let porcelain = git(root, &["status", "--porcelain", "-uall"]).unwrap_or_default();
     let files = porcelain
         .lines()
         .filter(|line| line.len() >= 3)
         .map(|line| GitFile {
             status: line[..2].trim().to_string(),
-            path: line[3..].trim().to_string(),
+            path: clean_path(&line[3..]),
         })
         .collect::<Vec<_>>();
     let remote = git(root, &["remote", "get-url", "origin"])
@@ -93,8 +93,100 @@ pub fn push(root: &Path) -> Result<String> {
     git(root, &["push", "-u", "origin", "HEAD"])
 }
 
+fn clean_path(raw: &str) -> String {
+    let raw = raw.trim();
+    let target = raw.rsplit(" -> ").next().unwrap_or(raw);
+    target.trim().trim_matches('"').to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitChange {
+    pub path: String,
+    pub status: String,
+    pub additions: usize,
+    pub deletions: usize,
+    pub patch: String,
+}
+
+/// Runs git and returns stdout even when the exit code is non-zero
+/// (`git diff --no-index` exits with 1 when files differ).
+fn git_lenient(root: &Path, args: &[&str]) -> String {
+    Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
+        .unwrap_or_default()
+}
+
+const MAX_PATCH_BYTES: usize = 200_000;
+
+fn limit_patch(mut patch: String) -> String {
+    if patch.len() > MAX_PATCH_BYTES {
+        let mut cut = MAX_PATCH_BYTES;
+        while !patch.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        patch.truncate(cut);
+        patch.push_str("\n… diff truncado …\n");
+    }
+    patch
+}
+
+fn count_patch(patch: &str) -> (usize, usize) {
+    let mut added = 0;
+    let mut removed = 0;
+    for line in patch.lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if line.starts_with('+') {
+            added += 1;
+        } else if line.starts_with('-') {
+            removed += 1;
+        }
+    }
+    (added, removed)
+}
+
+/// Every changed file (tracked and untracked) with its own patch.
+pub fn changes(root: &Path) -> Vec<GitChange> {
+    let current = status(root);
+    if !current.available {
+        return Vec::new();
+    }
+    let has_head = git(root, &["rev-parse", "--verify", "HEAD"]).is_ok();
+    current
+        .files
+        .into_iter()
+        .map(|file| {
+            let untracked = file.status == "??" || (!has_head && file.status.starts_with('A'));
+            let patch = if untracked || !has_head {
+                git_lenient(
+                    root,
+                    &["diff", "--no-index", "--no-color", "--", "/dev/null", &file.path],
+                )
+            } else {
+                git_lenient(root, &["diff", "HEAD", "--no-color", "--", &file.path])
+            };
+            let (additions, deletions) = count_patch(&patch);
+            GitChange {
+                status: if untracked { "A".into() } else { file.status },
+                path: file.path,
+                additions,
+                deletions,
+                patch: limit_patch(patch),
+            }
+        })
+        .collect()
+}
+
 pub fn diff(root: &Path) -> Result<String> {
-    git(root, &["diff", "--stat", "HEAD"])
+    Ok(changes(root)
+        .iter()
+        .map(|change| change.patch.as_str())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 pub fn log(root: &Path, limit: usize) -> Result<Vec<GitCommit>> {

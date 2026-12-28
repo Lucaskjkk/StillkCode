@@ -460,12 +460,15 @@ async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>
     projects::open_existing(&guard.store, &parent)?;
     guard.workspace = parent;
     git::init_if_needed(&guard.workspace)?;
-    let content = files::read_text(&guard.workspace, &name)?;
+    let file = files::read_for_editor(&guard.workspace, &name)?;
     Ok(Json(json!({
         "path": guard.workspace.display().to_string(),
         "file": name,
-        "content": content,
-        "language": files::language_for(&name),
+        "content": file.content,
+        "language": file.language,
+        "binary": file.binary,
+        "truncated": file.truncated,
+        "size": file.size,
     })))
 }
 
@@ -945,11 +948,7 @@ async fn list_files(State(state): State<AppState>, Query(query): Query<PathQuery
 async fn read_file(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let path = query.path.unwrap_or_default();
-    Ok(Json(json!({
-        "path": path,
-        "content": files::read_text(&guard.workspace, &path)?,
-        "language": files::language_for(&path),
-    })))
+    Ok(Json(json!(files::read_for_editor(&guard.workspace, &path)?)))
 }
 
 #[derive(Deserialize)]
@@ -989,7 +988,13 @@ async fn git_status(State(state): State<AppState>) -> Json<Value> {
 
 async fn git_diff(State(state): State<AppState>) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!({ "diff": git::diff(&guard.workspace).unwrap_or_default() })))
+    let changes = git::changes(&guard.workspace);
+    let diff = changes
+        .iter()
+        .map(|change| change.patch.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(Json(json!({ "diff": diff, "files": changes })))
 }
 
 async fn git_log(State(state): State<AppState>) -> ApiResult<Value> {
@@ -1539,8 +1544,20 @@ fn resolve_chat_provider(
     store.provider_by_name(&fallback)
 }
 
+fn current_branch(workspace: &std::path::Path) -> Option<String> {
+    let status = git::status(workspace);
+    if status.available {
+        Some(status.branch)
+    } else {
+        None
+    }
+}
+
 async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>) -> ApiResult<Value> {
     let guard = state.inner.lock();
+    if guard.workspace.is_dir() {
+        let _ = projects::open_existing(&guard.store, &guard.workspace);
+    }
     let requested = body.model.as_deref().unwrap_or("");
     let model = if requested.is_empty() || requested == "Stillk Copilot" || requested == "Conecte um provedor" || requested == "Connect a provider" {
         default_chat_model(&guard.store)?
@@ -1552,6 +1569,7 @@ async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>
         body.mode.as_deref().unwrap_or("project"),
         &model,
         Some(&guard.workspace.display().to_string()),
+        current_branch(&guard.workspace).as_deref(),
     )?;
     Ok(Json(json!(chat)))
 }
@@ -1585,6 +1603,9 @@ async fn post_chat_message(
             return Err(EngineError::msg("Connect a provider").into());
         };
         guard.store.add_message(&id, "user", &text)?;
+        if let Some(branch) = current_branch(&guard.workspace) {
+            let _ = guard.store.set_chat_branch(&id, &branch);
+        }
         (provider.name.clone(), provider)
     };
     let prompt = format!("[modelo: {model}] {text}");
