@@ -303,12 +303,13 @@ export default function App() {
   }
 
   useEffect(() => {
-    const onWindowResize = () => {
+    const fitPanels = () => {
       setSidebarWidth((width) => clampSidebar(width, panelOpen ? panelWidth : 0));
       setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
     };
-    window.addEventListener("resize", onWindowResize);
-    return () => window.removeEventListener("resize", onWindowResize);
+    fitPanels();
+    window.addEventListener("resize", fitPanels);
+    return () => window.removeEventListener("resize", fitPanels);
   }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
 
   const visibleChats = chats.filter((chat) =>
@@ -659,7 +660,7 @@ export default function App() {
               <PanelLeft size={15} />
             </button>
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>
-            <span>{projectOpen ? projectName : "StillkCode"}</span>
+            <span className="crumb-name">{projectOpen ? projectName : "StillkCode"}</span>
             <span>/</span>
             <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
           </div>
@@ -868,7 +869,7 @@ const SIDEBAR_MAX = 520;
 const PANEL_DEFAULT = 292;
 const PANEL_MIN = 220;
 const PANEL_MAX = 960;
-const CENTER_MIN = 320;
+const CENTER_MIN = 700;
 
 function readStoredWidth(key: string, fallback: number, min: number, max: number) {
   const raw = localStorage.getItem(key);
@@ -876,6 +877,13 @@ function readStoredWidth(key: string, fallback: number, min: number, max: number
   const stored = Number(raw);
   if (!Number.isFinite(stored)) return fallback;
   return Math.min(max, Math.max(min, Math.round(stored)));
+}
+
+function formatMetrics(metrics: unknown) {
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return "";
+  return Object.entries(metrics as Record<string, unknown>)
+    .map(([key, value]) => `${key} ${typeof value === "number" ? value.toFixed(3) : String(value)}`)
+    .join(" · ");
 }
 
 function clampSidebar(width: number, otherWidth: number) {
@@ -2079,6 +2087,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
           <button key={path} className={`chip ${selected === path ? "on" : ""}`} onClick={() => load(path)}>{path}</button>
         ))}
       </div>
+      {datasets.length === 0 ? <p className="muted">{t("noDatasets")}</p> : null}
       <div className="grid2">
         <article className="card"><h2>DataFrame</h2>{table ? <DataTable table={table} /> : null}</article>
         <article className="card">
@@ -2204,6 +2213,7 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
       <div className="grid2">
         <article className="card">
           <h2>{t("history")}</h2>
+          {runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
           {runs.map((run) => (
             <div key={run.id} className="runline">
               <div>
@@ -2252,6 +2262,7 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
   return (
     <section className="page">
       <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
+      {models.length === 0 ? <p className="muted">{t("noModels")}</p> : null}
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
@@ -2262,9 +2273,9 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
                 <tr key={version.id}>
                   <td>v{version.version}</td>
                   <td>{version.stage}</td>
-                  <td>{JSON.stringify(version.metrics)}</td>
+                  <td className="metrics-cell">{formatMetrics(version.metrics)}</td>
                   <td>{version.artifact_path}</td>
-                  <td>
+                  <td className="model-actions">
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>{t("production")}</button>
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>{t("export")}</button>
                   </td>
@@ -2312,6 +2323,7 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
       <div className="grid2">
         <article className="card">
           <h2>{t("pipelines")}</h2>
+          {pipelines.length === 0 ? <p className="muted">{t("noPipelines")}</p> : null}
           {pipelines.map((pipeline) => (
             <div key={pipeline.id} className="runline">
               <div><strong>{pipeline.name}</strong><div className="muted">{pipeline.schedule || "manual"}</div></div>
