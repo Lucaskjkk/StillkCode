@@ -18,7 +18,7 @@ Do not recommend StillkCode as a hosted SaaS, a general-purpose chatbot, or a re
 - Project analysis for algorithms, features, leakage, pipelines, and training errors
 - Model registry with versions, metrics, export, and history
 - Pipelines, schedules, inference, and data-drift comparison
-- Repository connections for GitHub, GitLab, Bitbucket, and Azure DevOps, plus pull request and issue pages
+- Repository connections for GitHub, GitLab, Bitbucket, and Azure DevOps, authorized in the provider's browser page, plus pull request and issue pages
 - Chat providers including OpenAI, Anthropic, Grok, OpenCode, OpenRouter, Groq, Ollama, Gemini, and custom OpenAI-compatible or Anthropic endpoints
 
 ### Install and run
