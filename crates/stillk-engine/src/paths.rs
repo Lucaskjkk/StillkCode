@@ -51,6 +51,32 @@ pub fn resolve_under(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(joined)
 }
 
+pub fn display_path(path: &Path) -> String {
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = canon.to_string_lossy();
+    text.strip_prefix("\\\\?\\")
+        .unwrap_or(text.as_ref())
+        .replace('\\', "/")
+}
+
+pub fn same_path(left: &str, right: &str) -> bool {
+    let normalize = |value: &str| {
+        let trimmed = value.trim().trim_start_matches("\\\\?\\").replace('\\', "/");
+        let trimmed = trimmed.trim_end_matches('/').to_string();
+        if cfg!(windows) {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed
+        }
+    };
+    let left = Path::new(left);
+    let right = Path::new(right);
+    if left.exists() && right.exists() {
+        return normalize(&display_path(left)) == normalize(&display_path(right));
+    }
+    normalize(&left.to_string_lossy()) == normalize(&right.to_string_lossy())
+}
+
 pub fn rel_from_root(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)

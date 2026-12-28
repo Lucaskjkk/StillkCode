@@ -162,6 +162,20 @@ CREATE TABLE IF NOT EXISTS channels (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  project_path TEXT NOT NULL,
+  title TEXT NOT NULL,
+  task TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  status TEXT NOT NULL,
+  result TEXT NOT NULL,
+  files TEXT NOT NULL,
+  error TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS providers (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -229,6 +243,21 @@ pub struct ChatMessage {
     pub role: String,
     pub text: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRun {
+    pub id: String,
+    pub project_path: String,
+    pub title: String,
+    pub task: String,
+    pub provider: String,
+    pub status: String,
+    pub result: String,
+    pub files: Vec<String>,
+    pub error: String,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -463,7 +492,39 @@ impl Store {
         )?;
         let _ = conn.execute("ALTER TABLE chats ADD COLUMN branch TEXT", []);
         let _ = conn.execute("ALTER TABLE projects ADD COLUMN last_opened_at TEXT", []);
-        Ok(Self { conn })
+        let store = Self { conn };
+        store.normalize_project_paths()?;
+        Ok(store)
+    }
+
+    fn normalize_project_paths(&self) -> Result<()> {
+        let projects = self.list_projects()?;
+        let mut kept: Vec<(String, String, String)> = Vec::new();
+        for project in projects {
+            let normalized = crate::paths::display_path(Path::new(&project.path));
+            if kept.iter().any(|(path, _, _)| crate::paths::same_path(path, &normalized)) {
+                let _ = self.conn.execute(
+                    "UPDATE chats SET project_path = ?1 WHERE project_path = ?2",
+                    params![normalized, project.path],
+                );
+                let _ = self.conn.execute("DELETE FROM projects WHERE id = ?1", params![project.id]);
+                continue;
+            }
+            kept.push((normalized, project.id, project.path));
+        }
+        for (normalized, id, previous) in kept {
+            if previous != normalized {
+                let _ = self.conn.execute(
+                    "UPDATE projects SET path = ?1 WHERE id = ?2",
+                    params![normalized, id],
+                );
+                let _ = self.conn.execute(
+                    "UPDATE chats SET project_path = ?1 WHERE project_path = ?2",
+                    params![normalized, previous],
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
@@ -484,6 +545,8 @@ impl Store {
     }
 
     pub fn upsert_project(&self, name: &str, path: &str, language: &str) -> Result<Project> {
+        let path = crate::paths::display_path(Path::new(path));
+        let path = path.as_str();
         if let Some(existing) = self.project_by_path(path)? {
             let stamp = now();
             self.conn.execute(
@@ -1728,6 +1791,102 @@ impl Store {
         )?;
         Ok(count > 0)
     }
+
+    pub fn create_agent(
+        &self,
+        project_path: &str,
+        title: &str,
+        task: &str,
+        provider: &str,
+    ) -> Result<AgentRun> {
+        let agent = AgentRun {
+            id: new_id(),
+            project_path: project_path.to_string(),
+            title: title.to_string(),
+            task: task.to_string(),
+            provider: provider.to_string(),
+            status: "running".into(),
+            result: String::new(),
+            files: Vec::new(),
+            error: String::new(),
+            created_at: now(),
+            updated_at: now(),
+        };
+        self.conn.execute(
+            "INSERT INTO agents (id, project_path, title, task, provider, status, result, files, error, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                agent.id,
+                agent.project_path,
+                agent.title,
+                agent.task,
+                agent.provider,
+                agent.status,
+                agent.result,
+                "[]",
+                agent.error,
+                agent.created_at,
+                agent.updated_at
+            ],
+        )?;
+        Ok(agent)
+    }
+
+    pub fn list_agents(&self, project_path: &str) -> Result<Vec<AgentRun>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_path, title, task, provider, status, result, files, error, created_at, updated_at
+             FROM agents ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| map_agent(row))?;
+        Ok(rows
+            .filter_map(|row| row.ok())
+            .filter(|agent| crate::paths::same_path(&agent.project_path, project_path))
+            .collect())
+    }
+
+    pub fn get_agent(&self, id: &str) -> Result<AgentRun> {
+        self.conn
+            .query_row(
+                "SELECT id, project_path, title, task, provider, status, result, files, error, created_at, updated_at
+                 FROM agents WHERE id = ?1",
+                params![id],
+                map_agent,
+            )
+            .map_err(|_| EngineError::msg("agente não encontrado"))
+    }
+
+    pub fn finish_agent(
+        &self,
+        id: &str,
+        status: &str,
+        result: &str,
+        files: &[String],
+        error: &str,
+    ) -> Result<AgentRun> {
+        let files_json = serde_json::to_string(files).unwrap_or_else(|_| "[]".into());
+        self.conn.execute(
+            "UPDATE agents SET status = ?1, result = ?2, files = ?3, error = ?4, updated_at = ?5 WHERE id = ?6",
+            params![status, result, files_json, error, now(), id],
+        )?;
+        self.get_agent(id)
+    }
+}
+
+fn map_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRun> {
+    let files_raw: String = row.get(7)?;
+    Ok(AgentRun {
+        id: row.get(0)?,
+        project_path: row.get(1)?,
+        title: row.get(2)?,
+        task: row.get(3)?,
+        provider: row.get(4)?,
+        status: row.get(5)?,
+        result: row.get(6)?,
+        files: serde_json::from_str(&files_raw).unwrap_or_default(),
+        error: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+    })
 }
 
 fn map_pipeline_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<PipelineRun> {

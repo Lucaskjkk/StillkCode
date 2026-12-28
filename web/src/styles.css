@@ -309,17 +309,27 @@ body.resizing-panels .termhost {
 .activity-row strong { font-size: 13px; font-weight: 600; }
 .activity-row small { color: var(--muted-foreground); }
 
-.stage { display: flex; flex-direction: column; min-width: 0; background: #000; grid-column: 2; }
+.stage { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: #000; grid-column: 2; }
 .topbar {
   border-bottom: 1px solid transparent;
   justify-content: space-between;
+  min-width: 0;
+  overflow: hidden;
 }
 .crumb {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
   color: var(--muted-foreground);
+}
+.crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .crumb .proj-ico {
   width: 16px;
@@ -332,17 +342,35 @@ body.resizing-panels .termhost {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
-.view-switch { display: flex; gap: 4px; margin-right: 6px; }
-.view-switch .chip { height: 26px; font-size: 12px; }
+.crumb .icon-btn, .crumb > span:not(.crumb-name) { flex: 0 0 auto; }
+.view-switch {
+  display: flex;
+  gap: 4px;
+  margin-right: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+}
+.view-switch .chip { height: 26px; font-size: 12px; flex: 0 0 auto; }
 .crumb b {
   color: var(--foreground);
   font-weight: 560;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
 }
-.top-actions { display: flex; gap: 2px; }
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+.top-actions > .chip,
+.top-actions > .icon-btn { flex: 0 0 auto; }
 .banner {
   display: flex;
   align-items: center;
@@ -712,6 +740,21 @@ body.resizing-panels .termhost {
   color: var(--muted-foreground);
 }
 .right-stack { display: grid; gap: 8px; }
+.agents-panel textarea.field { min-height: 84px; resize: vertical; }
+.agent-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #101218;
+}
+.agent-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.agent-card pre { margin: 0; max-height: 180px; }
+.agent-status { font-size: 11px; color: var(--muted-foreground); }
+.agent-status.running { color: var(--warning); }
+.agent-status.done { color: var(--success); }
+.agent-status.error { color: var(--error); }
 .right-stack input, .side-chat input {
   height: 32px;
   border: 1px solid var(--input);
@@ -785,12 +828,14 @@ body.resizing-panels .termhost {
 
 .page {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   padding: 18px 20px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  container-type: inline-size;
 }
 .page h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .page .muted, .provider-row .muted { color: var(--muted-foreground); }
@@ -906,13 +951,15 @@ body.resizing-panels .termhost {
 }
 .chip.on, .ghost:hover { background: var(--accent); }
 .solid { background: #d5d8de; border-color: transparent; color: #12141a; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .card {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--card);
   padding: 14px;
   min-width: 0;
+  overflow: auto;
+  flex-shrink: 0;
 }
 .card h2 { margin-bottom: 10px; }
 input, select, textarea.field {
@@ -927,6 +974,9 @@ textarea.field { width: 100%; min-height: 84px; }
 .scroll { overflow: auto; max-height: 280px; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { border-bottom: 1px solid var(--border); padding: 6px; text-align: left; }
+.metrics-cell { overflow-wrap: anywhere; }
+.model-actions { white-space: nowrap; }
+.model-actions .ghost { margin-right: 4px; }
 td.null { color: var(--warning); }
 .chart { width: 100%; height: 180px; }
 .chart.tall { height: 280px; }
@@ -1043,6 +1093,9 @@ pre {
   .grid2, .workspace, .mode-grid, .providers-layout, .repo-hosts { grid-template-columns: 1fr; }
   .crumb b { max-width: 42vw; }
   .view-switch { display: none; }
+}
+@container (max-width: 720px) {
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .app, .sidebar, .panel { transition: none; }

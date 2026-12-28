@@ -66,16 +66,33 @@ pub struct Completion {
     pub remaining: Option<i64>,
 }
 
-pub async fn complete(provider: &ProviderAuth, prompt: &str) -> Result<Completion> {
+#[derive(Clone)]
+pub struct ChatTurn {
+    pub role: String,
+    pub text: String,
+}
+
+pub async fn complete(provider: &ProviderAuth, messages: &[ChatTurn]) -> Result<Completion> {
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(90))
         .build()
         .map_err(|err| EngineError::msg(err.to_string()))?;
     if provider.protocol == "anthropic" {
-        complete_anthropic(&client, provider, prompt).await
+        complete_anthropic(&client, provider, messages).await
     } else {
-        complete_openai(&client, provider, prompt).await
+        complete_openai(&client, provider, messages).await
     }
+}
+
+pub fn provider_ready(kind: &str, base_url: &str, has_key: bool, enabled: bool) -> bool {
+    if !enabled {
+        return false;
+    }
+    if has_key || kind == "ollama" {
+        return true;
+    }
+    let url = base_url.to_ascii_lowercase();
+    url.contains("127.0.0.1") || url.contains("localhost")
 }
 
 pub async fn remote_usage(provider: &ProviderAuth) -> Option<(i64, i64)> {
@@ -107,12 +124,16 @@ pub async fn remote_usage(provider: &ProviderAuth) -> Option<(i64, i64)> {
 async fn complete_openai(
     client: &reqwest::Client,
     provider: &ProviderAuth,
-    prompt: &str,
+    messages: &[ChatTurn],
 ) -> Result<Completion> {
     let url = join_endpoint(&provider.base_url, "chat/completions");
+    let payload: Vec<Value> = messages
+        .iter()
+        .map(|message| json!({ "role": message.role, "content": message.text }))
+        .collect();
     let mut request = client.post(&url).json(&json!({
         "model": provider.model,
-        "messages": [{ "role": "user", "content": prompt }],
+        "messages": payload,
     }));
     if !provider.api_key.is_empty() {
         request = request.bearer_auth(&provider.api_key);
@@ -148,16 +169,28 @@ async fn complete_openai(
 async fn complete_anthropic(
     client: &reqwest::Client,
     provider: &ProviderAuth,
-    prompt: &str,
+    messages: &[ChatTurn],
 ) -> Result<Completion> {
     let url = join_endpoint(&provider.base_url, "v1/messages");
+    let system = messages
+        .iter()
+        .filter(|message| message.role == "system")
+        .map(|message| message.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let payload: Vec<Value> = messages
+        .iter()
+        .filter(|message| message.role != "system")
+        .map(|message| json!({ "role": message.role, "content": message.text }))
+        .collect();
     let mut request = client
         .post(&url)
         .header("anthropic-version", "2023-06-01")
         .json(&json!({
             "model": provider.model,
-            "max_tokens": 1024,
-            "messages": [{ "role": "user", "content": prompt }],
+            "max_tokens": 4096,
+            "system": system,
+            "messages": payload,
         }));
     if !provider.api_key.is_empty() {
         request = request.header("x-api-key", &provider.api_key);

@@ -1,3 +1,4 @@
+mod agents;
 mod oauth;
 mod providers;
 mod repos;
@@ -239,6 +240,8 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/chats/{id}", get(get_chat))
         .route("/api/chats/{id}/messages", post(post_chat_message))
         .route("/api/chats/{id}/model", post(set_chat_model))
+        .route("/api/agents", get(list_agents).post(start_agents))
+        .route("/api/agents/{id}", get(get_agent))
         .route("/api/channels", get(list_channels).post(connect_channel))
         .route("/api/providers/catalog", get(provider_catalog))
         .route("/api/providers", get(list_providers).post(save_provider))
@@ -411,7 +414,7 @@ async fn git_pull_request(State(state): State<AppState>) -> Json<Value> {
 async fn get_workspace(State(state): State<AppState>) -> Json<Value> {
     let guard = state.inner.lock();
     Json(json!({
-        "path": guard.workspace.display().to_string(),
+        "path": stillk_engine::paths::display_path(&guard.workspace),
         "data_dir": guard.data_dir.display().to_string(),
     }))
 }
@@ -434,7 +437,7 @@ async fn open_workspace(
     projects::open_existing(&guard.store, &path)?;
     guard.workspace = path;
     git::init_if_needed(&guard.workspace)?;
-    Ok(Json(json!({ "path": guard.workspace.display().to_string() })))
+    Ok(Json(json!({ "path": stillk_engine::paths::display_path(&guard.workspace) })))
 }
 
 #[derive(Deserialize)]
@@ -462,7 +465,7 @@ async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>
     git::init_if_needed(&guard.workspace)?;
     let file = files::read_for_editor(&guard.workspace, &name)?;
     Ok(Json(json!({
-        "path": guard.workspace.display().to_string(),
+        "path": stillk_engine::paths::display_path(&guard.workspace),
         "file": name,
         "content": file.content,
         "language": file.language,
@@ -1524,8 +1527,12 @@ fn default_chat_model(store: &Store) -> Result<String, EngineError> {
     let providers = store.list_providers()?;
     Ok(providers
         .iter()
-        .find(|item| item.enabled && item.active)
-        .or_else(|| providers.iter().find(|item| item.enabled))
+        .find(|item| item.active && providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled))
+        .or_else(|| {
+            providers.iter().find(|item| {
+                providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled)
+            })
+        })
         .map(|item| item.name.clone())
         .unwrap_or_else(|| "Connect a provider".into()))
 }
@@ -1568,7 +1575,7 @@ async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>
         body.title.as_deref().unwrap_or("New chat"),
         body.mode.as_deref().unwrap_or("project"),
         &model,
-        Some(&guard.workspace.display().to_string()),
+        Some(&stillk_engine::paths::display_path(&guard.workspace)),
         current_branch(&guard.workspace).as_deref(),
     )?;
     Ok(Json(json!(chat)))
@@ -1595,22 +1602,38 @@ async fn post_chat_message(
     if text.is_empty() {
         return Err(EngineError::msg("mensagem vazia").into());
     }
-    let (model, provider) = {
+    let (provider, history, workspace) = {
         let guard = state.inner.lock();
         let chat = guard.store.get_chat(&id)?;
         let provider = resolve_chat_provider(&guard.store, &chat.model)?;
         let Some(provider) = provider else {
             return Err(EngineError::msg("Connect a provider").into());
         };
+        if !provider_auth_ready(&guard.store, &provider)? {
+            return Err(EngineError::msg("Connect a provider").into());
+        }
+        let history = guard
+            .store
+            .list_messages(&id)?
+            .into_iter()
+            .map(|message| (message.role, message.text))
+            .collect::<Vec<_>>();
         guard.store.add_message(&id, "user", &text)?;
         if let Some(branch) = current_branch(&guard.workspace) {
             let _ = guard.store.set_chat_branch(&id, &branch);
         }
-        (provider.name.clone(), provider)
+        (provider, history, guard.workspace.clone())
     };
-    let prompt = format!("[modelo: {model}] {text}");
-    let completion = providers::complete(&provider, &prompt).await?;
-    let answer = completion.text;
+    let context = agents::project_context(&workspace);
+    let messages = agents::chat_messages(&context, &history, &text);
+    let completion = providers::complete(&provider, &messages).await?;
+    let edits = agents::parse_file_edits(&completion.text).unwrap_or_default();
+    let written = if edits.is_empty() {
+        Vec::new()
+    } else {
+        agents::apply_file_edits(&workspace, &edits)?
+    };
+    let answer = agents::visible_reply(&completion.text, &written);
     let guard = state.inner.lock();
     let _ = guard.store.record_provider_usage(
         &provider.id,
@@ -1621,7 +1644,114 @@ async fn post_chat_message(
     let assistant = guard.store.add_message(&id, "assistant", &answer)?;
     let chat = guard.store.get_chat(&id)?;
     let messages = guard.store.list_messages(&id)?;
-    Ok(Json(json!({ "chat": chat, "message": assistant, "messages": messages })))
+    Ok(Json(json!({ "chat": chat, "message": assistant, "messages": messages, "files": written })))
+}
+
+fn provider_auth_ready(store: &stillk_engine::Store, provider: &ProviderAuth) -> Result<bool, EngineError> {
+    let listed = store.list_providers()?;
+    Ok(listed.iter().any(|item| {
+        item.id == provider.id
+            && providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled)
+    }))
+}
+
+async fn list_agents(State(state): State<AppState>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let path = stillk_engine::paths::display_path(&guard.workspace);
+    Ok(Json(json!(guard.store.list_agents(&path)?)))
+}
+
+async fn get_agent(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    Ok(Json(json!(guard.store.get_agent(&id)?)))
+}
+
+#[derive(Deserialize)]
+struct StartAgentsBody {
+    tasks: Vec<String>,
+    provider: Option<String>,
+}
+
+async fn start_agents(State(state): State<AppState>, Json(body): Json<StartAgentsBody>) -> ApiResult<Value> {
+    let tasks: Vec<String> = body
+        .tasks
+        .into_iter()
+        .map(|task| task.trim().to_string())
+        .filter(|task| !task.is_empty())
+        .take(8)
+        .collect();
+    if tasks.is_empty() {
+        return Err(EngineError::msg("informe ao menos uma feature").into());
+    }
+    let (provider, workspace, project_path, started) = {
+        let guard = state.inner.lock();
+        if !guard.workspace.is_dir() {
+            return Err(EngineError::msg("Open a file, a folder, or connect a repository.").into());
+        }
+        let model = body.provider.as_deref().unwrap_or("");
+        let provider = resolve_chat_provider(&guard.store, model)?;
+        let Some(provider) = provider else {
+            return Err(EngineError::msg("Connect a provider").into());
+        };
+        if !provider_auth_ready(&guard.store, &provider)? {
+            return Err(EngineError::msg("Connect a provider").into());
+        }
+        let project_path = stillk_engine::paths::display_path(&guard.workspace);
+        let mut started = Vec::new();
+        for task in &tasks {
+            let title: String = task.chars().take(48).collect();
+            started.push(guard.store.create_agent(&project_path, &title, task, &provider.name)?);
+        }
+        (provider, guard.workspace.clone(), project_path, started)
+    };
+
+    for agent in &started {
+        let state = state.clone();
+        let provider = provider.clone();
+        let workspace = workspace.clone();
+        let project_path = project_path.clone();
+        let agent_id = agent.id.clone();
+        let task = agent.task.clone();
+        tokio::spawn(async move {
+            let context = agents::project_context(&workspace);
+            let messages = agents::agent_messages(&context, &task);
+            let outcome = providers::complete(&provider, &messages).await;
+            let guard = state.inner.lock();
+            match outcome {
+                Ok(completion) => {
+                    let _ = guard.store.record_provider_usage(
+                        &provider.id,
+                        completion.tokens,
+                        completion.limit,
+                        completion.remaining,
+                    );
+                    match agents::parse_file_edits(&completion.text).and_then(|edits| {
+                        let written = agents::apply_file_edits(Path::new(&project_path), &edits)?;
+                        Ok(written)
+                    }) {
+                        Ok(written) => {
+                            let reply = agents::visible_reply(&completion.text, &written);
+                            let _ = guard.store.finish_agent(&agent_id, "done", &reply, &written, "");
+                        }
+                        Err(error) => {
+                            let _ = guard.store.finish_agent(
+                                &agent_id,
+                                "error",
+                                &completion.text,
+                                &[],
+                                &error.to_string(),
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = guard.store.finish_agent(&agent_id, "error", "", &[], &error.to_string());
+                }
+            }
+        });
+    }
+
+    Ok(Json(json!({ "agents": started })))
 }
 
 #[derive(Deserialize)]
