@@ -519,7 +519,7 @@ body.resizing-panels .termhost {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 99px;
+  border-radius: var(--radius-sm);
   background: #2a2a2a;
   color: #ddd;
   display: inline-flex;
@@ -552,7 +552,7 @@ body.resizing-panels .termhost {
   align-items: stretch;
   text-align: left;
   gap: var(--space-3);
-  padding: var(--space-6) var(--space-2) var(--space-2);
+  padding: var(--space-4) var(--space-2) var(--space-2);
 }
 .home img { width: 40px; height: 40px; border-radius: var(--radius-md); align-self: flex-start; }
 .home h1 { margin: 0; font-size: 28px; letter-spacing: -0.03em; font-weight: 600; }
@@ -883,6 +883,7 @@ body.resizing-panels .termhost {
   place-items: center;
   flex: 0 0 auto;
   overflow: hidden;
+  background: #1b1e26;
 }
 .logo-mark svg { width: 18px; height: 18px; display: block; }
 .providers-shell {
@@ -989,14 +990,14 @@ body.resizing-panels .termhost {
 .chip.on, .ghost:hover { background: var(--accent); }
 .chip.on { border-color: rgb(255 255 255 / 22%); color: var(--foreground); }
 .solid { background: #d5d8de; border-color: transparent; color: #12141a; }
-.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
   padding: var(--space-4);
   min-width: 0;
-  overflow: auto;
+  overflow: hidden;
   flex-shrink: 0;
 }
 .card h2 { margin-bottom: var(--space-2); }
@@ -1011,17 +1012,42 @@ input, select, textarea.field {
 input:focus, select:focus, textarea.field:focus { border-color: var(--input); }
 textarea.field { width: 100%; min-height: 84px; }
 .scroll { overflow: auto; max-height: 280px; }
-.card { overflow-x: auto; }
+.card { overflow-x: hidden; }
 table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { border-bottom: 1px solid var(--border); padding: var(--space-2); text-align: left; white-space: nowrap; }
+th, td { border-bottom: 1px solid var(--border); padding: var(--space-2) var(--space-3); text-align: left; white-space: nowrap; }
 td, th { font-variant-numeric: tabular-nums; }
-.num-table td, .num-table th { text-align: right; }
-.num-table td:first-child, .num-table th:first-child { text-align: left; }
+.num-table td, .num-table th { text-align: left; }
+.num-table td.num, .num-table th.num { text-align: right; }
 .metrics-cell { overflow-wrap: normal; }
 .run-metric { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
-.scroll, .card { overflow-x: auto; }
-.table-scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; }
+.table-frame { position: relative; min-width: 0; max-width: 100%; }
+.table-frame::before,
+.table-frame::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 48px;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+}
+.table-frame::before {
+  left: 0;
+  background: linear-gradient(to right, var(--card) 42%, transparent);
+}
+.table-frame::after {
+  right: 0;
+  background: linear-gradient(to left, var(--card) 42%, transparent);
+}
+.table-frame.can-left::before,
+.table-frame.can-right::after { opacity: 1; }
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
 .deploy-list { margin-top: var(--space-3); }
 .model-actions { white-space: nowrap; }
 .model-actions .ghost { margin-right: 4px; }
@@ -1176,6 +1202,24 @@ pre {
 }
 @container (max-width: 980px) {
   .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .train-grid .chart-card { order: -1; }
+}
+@media (max-width: 640px) {
+  th, td { padding: var(--space-1) var(--space-2); }
+  .model-table, .model-table tbody, .model-table tr, .model-table td { display: block; width: 100%; }
+  .model-table { min-width: 0; }
+  .model-table thead { display: none; }
+  .model-table tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+  .model-table td { border: 0; padding: 2px 0; white-space: normal; }
+  .model-table td::before {
+    content: attr(data-label);
+    display: inline-block;
+    min-width: 72px;
+    margin-right: var(--space-2);
+    color: var(--muted-foreground);
+  }
+  .model-table td.model-actions { display: flex; gap: var(--space-2); padding-top: var(--space-2); }
+  .model-table td.model-actions::before { content: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .app, .sidebar, .panel { transition: none; }
@@ -1334,7 +1378,27 @@ pre {
 .side-menu button:hover { background: #1c2028; }
 
 /* empty chat inside open project */
-.project-empty .suggests { justify-content: center; }
+.chat-stage.empty .chat-scroll { flex: 0 1 auto; }
+.chat-stage.empty { overflow: auto; justify-content: flex-start; }
+.chat-stage.empty .composer-dock { margin-top: 0; }
+.project-empty .suggests { justify-content: flex-start; }
+.project-facts {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-5);
+}
+.project-facts div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 72px;
+}
+.project-facts span { color: var(--muted-foreground); font-size: 12px; }
+.project-facts strong { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.project-fact-note { margin: 0; }
+.project-history { width: 100%; }
+.project-history h3 { margin: 0 0 var(--space-2); font-size: 13px; font-weight: 600; }
+.project-changes { width: 100%; }
 .scrim { display: none; }
 @media (max-width: 1099px) {
   .scrim {
@@ -1349,17 +1413,17 @@ pre {
 .project-empty {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
+  align-items: stretch;
+  text-align: left;
   gap: 12px;
-  padding: 56px 8px 12px;
+  padding: 8px 0 12px;
 }
 .project-empty-head {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
 }
 .project-empty-head h2 {
   margin: 0;
@@ -1370,7 +1434,7 @@ pre {
 .mode-pills {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
 }
 

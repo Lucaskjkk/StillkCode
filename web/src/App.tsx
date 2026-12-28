@@ -569,7 +569,7 @@ export default function App() {
               modes[chat.mode]?.label || chat.mode
             )}
           </span>
-          <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>
+          {isConnectProvider(chat.model) ? null : <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>}
         </div>
       </button>
     );
@@ -735,7 +735,7 @@ export default function App() {
         ) : null}
         <div className="canvas">
           {view === "chat" ? (
-            <div className="chat-stage">
+            <div className={`chat-stage ${messages.length === 0 ? "empty" : ""}`}>
               <div className="chat-scroll">
                 <div className="chat">
                   {messages.length === 0 && !projectOpen ? (
@@ -773,6 +773,48 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      <div className="project-facts">
+                        <div>
+                          <span>{t("branch")}</span>
+                          <strong>{branchLabel}</strong>
+                        </div>
+                        <div>
+                          <span>{t("changed")}</span>
+                          <strong>{gitFiles.length}</strong>
+                        </div>
+                        <div>
+                          <span>{t("train")}</span>
+                          <strong>{latestAccuracy != null ? Number(latestAccuracy).toFixed(3) : latestRun ? latestRun.status : "—"}</strong>
+                        </div>
+                      </div>
+                      <p className="muted project-fact-note">
+                        {latestRun
+                          ? `${latestRun.name} · ${latestRun.status}${latestRun.started_at ? ` · ${String(latestRun.started_at).replace("T", " ").slice(0, 16)}` : ""}`
+                          : t("noRuns")}
+                        {gitFiles.length ? ` · ${t("filesChanged", { count: String(gitFiles.length) })}` : ""}
+                      </p>
+                      {runs.length ? (
+                        <div className="project-history">
+                          <h3>{t("history")}</h3>
+                          {runs.slice(0, 5).map((run) => {
+                            const accuracy = [...(run.metrics || [])].reverse().find((metric: { key: string }) => metric.key === "accuracy");
+                            return (
+                              <div key={run.id} className="runline">
+                                <div>
+                                  <strong>{run.name}</strong>
+                                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                                </div>
+                                {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      {gitFiles.length ? (
+                        <ul className="plain project-changes">
+                          {gitFiles.slice(0, 6).map((file) => <li key={file.path}>{file.status} {file.path}</li>)}
+                        </ul>
+                      ) : null}
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" disabled={!canChat} onClick={() => send(item)}>{item}</button>
@@ -1599,7 +1641,7 @@ function ProviderView({
                 <ProviderLogo kind={item.kind} />
                 <span className="provider-copy">
                   <strong>{saved?.name || (item.kind === "custom" ? t("customProvider") : item.name)}</strong>
-                  <small className={connected ? "ok" : "bad"}>
+                  <small className={connected ? "ok" : ""}>
                     {saved ? (saved.enabled ? (connected ? t("connected") : t("noKey")) : t("disabled")) : t("notConnected")}
                     {saved ? ` · ${saved.model}` : ""}
                   </small>
@@ -1623,7 +1665,7 @@ function ProviderView({
           </div>
           <div className="detail-block">
             <strong>{t("status")}</strong>
-            <p className={selected ? "ok" : "bad"}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
+            <p className={selected ? "ok" : ""}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
           </div>
           <label>{t("displayName")}<input value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label>{t("baseUrl")}<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
@@ -2229,37 +2271,41 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
         <article className="card">
           <h2>{t("nullsStats")}</h2>
           {profile ? (
-            <table className="num-table">
-              <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th>{t("nulls")}</th><th>{t("mean")}</th><th>{t("deviation")}</th></tr></thead>
-              <tbody>
-                {profile.columns_profile.map((col: any) => (
-                  <tr key={col.name}>
-                    <td>{col.name}</td><td>{col.dtype}</td>
-                    <td>{col.nulls} ({Math.round(col.null_ratio * 100)}%)</td>
-                    <td>{col.mean?.toFixed?.(3) ?? "—"}</td>
-                    <td>{col.std?.toFixed?.(3) ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TableScroll>
+              <table className="num-table">
+                <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th className="num">{t("nulls")}</th><th className="num">{t("mean")}</th><th className="num">{t("deviation")}</th></tr></thead>
+                <tbody>
+                  {profile.columns_profile.map((col: any) => (
+                    <tr key={col.name}>
+                      <td>{col.name}</td><td>{col.dtype}</td>
+                      <td className="num">{col.nulls} ({Math.round(col.null_ratio * 100)}%)</td>
+                      <td className="num">{col.mean?.toFixed?.(3) ?? "—"}</td>
+                      <td className="num">{col.std?.toFixed?.(3) ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           ) : null}
         </article>
         <article className="card">
           <h2>{t("correlation")}</h2>
           {corr ? (
-            <table className="num-table">
-              <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name}>{name}</th>)}</tr></thead>
-              <tbody>
-                {corr.columns.map((row: string, i: number) => (
-                  <tr key={row}>
-                    <th>{row}</th>
-                    {corr.values[i].map((value: number | null, j: number) => (
-                      <td key={j}>{value == null ? "—" : value.toFixed(2)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TableScroll>
+              <table className="num-table">
+                <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name} className="num">{name}</th>)}</tr></thead>
+                <tbody>
+                  {corr.columns.map((row: string, i: number) => (
+                    <tr key={row}>
+                      <th>{row}</th>
+                      {corr.values[i].map((value: number | null, j: number) => (
+                        <td key={j} className="num">{value == null ? "—" : value.toFixed(2)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           ) : null}
         </article>
         <article className="card">
@@ -2275,10 +2321,10 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={hist}>
                 <CartesianGrid stroke="#222" />
-                <XAxis dataKey="name" stroke="#8f8f8f" />
+                <XAxis dataKey="name" stroke="#8f8f8f" minTickGap={20} tick={{ fontSize: 11 }} />
                 <YAxis stroke="#8f8f8f" />
                 <Tooltip />
-                <Bar dataKey="count" fill="#6d8cff" />
+                <Bar dataKey="count" fill="#9aa3b2" />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -2306,17 +2352,56 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
   );
 }
 
+function numericColumn(table: Table, index: number) {
+  return table.rows.some((row) => {
+    const cell = row[index];
+    if (cell == null || cell === "") return false;
+    return typeof cell === "number" || (typeof cell === "string" && cell.trim() !== "" && !Number.isNaN(Number(cell)));
+  });
+}
+
 function DataTable({ table }: { table: Table }) {
+  const numeric = table.columns.map((_, index) => numericColumn(table, index));
   return (
-    <div className="scroll table-scroll">
+    <TableScroll className="scroll">
       <table className="num-table">
-        <thead><tr>{table.columns.map((col) => <th key={col}>{col}</th>)}</tr></thead>
+        <thead><tr>{table.columns.map((col, index) => <th key={col} className={numeric[index] ? "num" : ""}>{col}</th>)}</tr></thead>
         <tbody>
           {table.rows.slice(0, 40).map((row, idx) => (
-            <tr key={idx}>{row.map((cell, cidx) => <td key={cidx} className={cell == null ? "null" : ""}>{cell ?? "null"}</td>)}</tr>
+            <tr key={idx}>{row.map((cell, cidx) => <td key={cidx} className={`${numeric[cidx] ? "num" : ""} ${cell == null ? "null" : ""}`.trim()}>{cell ?? "null"}</td>)}</tr>
           ))}
         </tbody>
       </table>
+    </TableScroll>
+  );
+}
+
+function TableScroll({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    sync();
+    const frame = requestAnimationFrame(sync);
+    el.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  });
+  return (
+    <div className={`table-frame ${edges.left ? "can-left" : ""} ${edges.right ? "can-right" : ""}`.trim()}>
+      <div ref={ref} className={`table-scroll ${className}`.trim()}>{children}</div>
     </div>
   );
 }
@@ -2346,8 +2431,8 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
         <button className="ghost" onClick={() => refresh()}>{t("refreshRuns")}</button>
         <button className="solid" onClick={async () => { try { await api("/api/train/sample", { method: "POST" }); await refresh(); } catch (err) { onError((err as Error).message); } }}>{t("newTraining")}</button>
       </div>
-      <div className="grid2">
-        <article className="card">
+      <div className="grid2 train-grid">
+        <article className="card history-card">
           <h2>{t("history")}</h2>
           {runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
           {runs.map((run) => {
@@ -2363,17 +2448,17 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
             );
           })}
         </article>
-        <article className="card">
+        <article className="card chart-card">
           <h2>{t("lossAccuracy")}</h2>
           <div className="chart tall">
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chart}>
+              <LineChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                 <CartesianGrid stroke="#222" />
-                <XAxis dataKey="step" stroke="#8f8f8f" />
-                <YAxis stroke="#8f8f8f" />
+                <XAxis dataKey="step" stroke="#8f8f8f" minTickGap={28} interval="preserveStartEnd" tick={{ fontSize: 11 }} />
+                <YAxis stroke="#8f8f8f" width={36} tick={{ fontSize: 11 }} />
                 <Tooltip />
                 <Legend />
-                {keys.map((key, idx) => <Line key={key} type="monotone" dataKey={key} stroke={["#6d8cff", "#fbbf24", "#34d399", "#f87171"][idx % 4]} dot={false} />)}
+                {keys.map((key, idx) => <Line key={key} type="monotone" dataKey={key} stroke={["#e6e8ec", "#c4b48a", "#8fbfa3", "#c98989"][idx % 4]} strokeDasharray={key.endsWith("accuracy") ? "6 4" : undefined} dot={false} />)}
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -2408,16 +2493,16 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
-          <div className="table-scroll">
-          <table>
-            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th></th></tr></thead>
+          <TableScroll>
+          <table className="model-table">
+            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
             <tbody>
               {item.versions.map((version: any) => (
                 <tr key={version.id}>
-                  <td>v{version.version}</td>
-                  <td>{version.stage}</td>
-                  <td className="metrics-cell">{formatMetrics(version.metrics)}</td>
-                  <td>{version.artifact_path}</td>
+                  <td data-label={t("version")}>v{version.version}</td>
+                  <td data-label={t("stage")}>{version.stage}</td>
+                  <td className="metrics-cell" data-label={t("metrics")}>{formatMetrics(version.metrics)}</td>
+                  <td data-label={t("artifact")}>{version.artifact_path}</td>
                   <td className="model-actions">
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>{t("production")}</button>
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>{t("export")}</button>
@@ -2426,7 +2511,7 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
               ))}
             </tbody>
           </table>
-          </div>
+          </TableScroll>
         </article>
       ))}
       <article className="card">
@@ -2494,8 +2579,11 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
           <div className="deploy-list">
             {deployments.map((item) => (
               <div key={item.id} className="runline">
-                <strong>{item.name}</strong>
-                <span className="muted">{item.status}</span>
+                <div>
+                  <strong>{item.name}</strong>
+                  <div className="muted">v{item.version} · {item.endpoint}{item.created_at ? ` · ${String(item.created_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                </div>
+                <span>{item.status}</span>
               </div>
             ))}
           </div>
