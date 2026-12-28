@@ -1377,10 +1377,10 @@ pre {
 }
 .side-menu button:hover { background: #1c2028; }
 
-/* empty chat inside open project */
-.chat-stage.empty .chat-scroll { flex: 0 1 auto; }
-.chat-stage.empty { overflow: auto; justify-content: flex-start; }
-.chat-stage.empty .composer-dock { margin-top: 0; }
+/* empty chat keeps the composer docked at the bottom of the stage */
+.chat-stage.empty .chat-scroll { flex: 1 1 auto; }
+.chat-stage.empty { overflow: hidden; justify-content: flex-start; }
+.chat-stage.empty .composer-dock { margin-top: auto; }
 .project-empty .suggests { justify-content: flex-start; }
 .project-facts {
   width: 100%;
