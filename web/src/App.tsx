@@ -2335,12 +2335,12 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
       </div>
       <article className="card">
         <h2>{t("sqlDatabases")}</h2>
-        <div className="row">
+        <div className="row sql-form">
           <select value={engine} onChange={(e) => setEngine(e.target.value)}>
             <option value="postgres">PostgreSQL</option>
             <option value="mysql">MySQL</option>
           </select>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input className="sql-url" value={url} onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
         </div>
         <textarea className="field" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="solid" onClick={async () => {
