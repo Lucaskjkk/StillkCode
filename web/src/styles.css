@@ -51,6 +51,8 @@ button { cursor: pointer; }
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--panel-width);
   height: 100%;
+  /* Keeps the slide-out transform of a collapsed panel from scrolling the window. */
+  overflow: clip;
   background: var(--background);
   transition: grid-template-columns 180ms ease;
 }
