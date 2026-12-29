@@ -152,14 +152,11 @@ export default function App() {
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [sidebar, setSidebar] = useState(() => window.innerWidth > NARROW);
-  const [panel, setPanel] = useState(() => window.innerWidth >= 1280);
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const stored = readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX);
-    const reserved = window.innerWidth > NARROW && window.innerWidth >= 1280 ? PANEL_DEFAULT : 0;
-    return clampSidebar(stored <= SIDEBAR_MIN ? SIDEBAR_DEFAULT : stored, reserved);
-  });
-  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > NARROW ? SIDEBAR_DEFAULT : 0));
+  const [viewport, setViewport] = useState(() => window.innerWidth);
+  const [sidebar, setSidebar] = useState(() => window.innerWidth >= DOCK_MIN);
+  const [panel, setPanel] = useState(() => window.innerWidth >= DOCK_MIN);
+  const [sidebarPref, setSidebarPref] = useState(() => readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX));
+  const [panelPref, setPanelPref] = useState(() => readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX));
   const [resizing, setResizing] = useState<"sidebar" | "panel" | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
@@ -264,9 +261,9 @@ export default function App() {
   }, [projectOpen, view, panelTab]);
 
   useEffect(() => {
-    localStorage.setItem("stillk.sidebarWidth", String(sidebarWidth));
-    localStorage.setItem("stillk.panelWidth", String(panelWidth));
-  }, [sidebarWidth, panelWidth]);
+    storeWidth("stillk.sidebarWidth", sidebarPref);
+    storeWidth("stillk.panelWidth", panelPref);
+  }, [sidebarPref, panelPref]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -298,6 +295,18 @@ export default function App() {
 
   const panelAllowed = view !== "providers" && view !== "pulls" && view !== "issues" && (projectOpen || view === "chat");
   const panelOpen = panel && panelAllowed;
+  const docked = viewport >= DOCK_MIN;
+  const { sidebar: sidebarWidth, panel: panelWidth } = fitPanels(viewport, sidebarPref, panelPref, sidebar, panelOpen);
+
+  function resizeSidebar(width: number) {
+    if (docked && panelOpen && panelWidth !== (panelPref ?? defaultPanel(viewport))) setPanelPref(panelWidth);
+    setSidebarPref(clampWidth(width, SIDEBAR_MIN, SIDEBAR_MAX, viewport, panelOpen ? panelWidth : 0));
+  }
+
+  function resizePanel(width: number) {
+    if (docked && sidebar && sidebarWidth !== (sidebarPref ?? defaultSidebar(viewport))) setSidebarPref(sidebarWidth);
+    setPanelPref(clampWidth(width, PANEL_MIN, PANEL_MAX, viewport, sidebar ? sidebarWidth : 0));
+  }
 
   function openPanelTab(next: PanelTab) {
     setPanelTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
@@ -305,7 +314,7 @@ export default function App() {
     setPanelMenu(false);
     setPanel(true);
     if (next === "code") {
-      setPanelWidth((width) => (width <= PANEL_DEFAULT ? clampPanel(520, sidebar ? sidebarWidth : 0) : width));
+      setPanelPref((width) => ((width ?? PANEL_DEFAULT) <= PANEL_DEFAULT ? 520 : width));
     }
   }
 
@@ -334,14 +343,20 @@ export default function App() {
   }
 
   useEffect(() => {
-    const fitPanels = () => {
-      setSidebarWidth((width) => clampSidebar(width, panelOpen ? panelWidth : 0));
-      setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
+    let wasDocked = window.innerWidth >= DOCK_MIN;
+    const onResize = () => {
+      const width = window.innerWidth;
+      const isDocked = width >= DOCK_MIN;
+      setViewport(width);
+      if (isDocked !== wasDocked) {
+        wasDocked = isDocked;
+        setSidebar(isDocked);
+        setPanel(isDocked);
+      }
     };
-    fitPanels();
-    window.addEventListener("resize", fitPanels);
-    return () => window.removeEventListener("resize", fitPanels);
-  }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model} ${chat.branch || ""}`.toLowerCase().includes(query.toLowerCase()),
@@ -391,7 +406,7 @@ export default function App() {
       setPanelTabs(["diff"]);
       setPanelTab("diff");
     }
-    if (window.innerWidth >= 1280) setPanel(true);
+    if (window.innerWidth >= DOCK_MIN) setPanel(true);
     setError("");
     setRepoPopup(false);
     setOpenMenu(false);
@@ -577,11 +592,11 @@ export default function App() {
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
+      className={`app mode-${mode} ${docked ? "" : "overlay-panels"} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
       data-mode={mode}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
-      {sidebar || panelOpen ? <button className="scrim" type="button" aria-label="Close" onClick={() => { setSidebar(false); setPanel(false); }} /> : null}
+      {!docked && (sidebar || panelOpen) ? <button className="scrim" type="button" aria-label="Close" onClick={() => { setSidebar(false); setPanel(false); }} /> : null}
       <aside className="sidebar">
         {sidebar ? (
           <ResizeHandle
@@ -589,8 +604,8 @@ export default function App() {
             width={sidebarWidth}
             min={SIDEBAR_MIN}
             max={SIDEBAR_MAX}
-            onResize={(width) => setSidebarWidth(clampSidebar(width, panelOpen ? panelWidth : 0))}
-            onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+            onResize={resizeSidebar}
+            onReset={() => setSidebarPref(null)}
             onDrag={(active) => setResizing(active ? "sidebar" : null)}
           />
         ) : null}
@@ -897,8 +912,8 @@ export default function App() {
             width={panelWidth}
             min={PANEL_MIN}
             max={PANEL_MAX}
-            onResize={(width) => setPanelWidth(clampPanel(width, sidebar ? sidebarWidth : 0))}
-            onReset={() => setPanelWidth(PANEL_DEFAULT)}
+            onResize={resizePanel}
+            onReset={() => setPanelPref(null)}
             onDrag={(active) => setResizing(active ? "panel" : null)}
           />
         ) : null}
@@ -944,21 +959,30 @@ export default function App() {
   );
 }
 
-const NARROW = 1099;
+// Matches the desktop window's minimum width, so both sidebars stay docked there.
+const DOCK_MIN = 640;
 const SIDEBAR_DEFAULT = 280;
-const SIDEBAR_MIN = 180;
+const SIDEBAR_MIN = 160;
 const SIDEBAR_MAX = 520;
 const PANEL_DEFAULT = 292;
-const PANEL_MIN = 220;
+const PANEL_MIN = 200;
 const PANEL_MAX = 960;
-const CENTER_MIN = 700;
 
-function readStoredWidth(key: string, fallback: number, min: number, max: number) {
+// null means "automatic": the width follows the window size.
+function readStoredWidth(key: string, legacyDefault: number, min: number, max: number): number | null {
   const raw = localStorage.getItem(key);
-  if (raw == null || raw === "") return fallback;
+  if (raw == null || raw === "") return null;
   const stored = Number(raw);
-  if (!Number.isFinite(stored)) return fallback;
+  if (!Number.isFinite(stored)) return null;
+  // Older builds persisted the default width and widths squeezed to their minimums.
+  if (!localStorage.getItem("stillk.dockedPanels") && (stored === legacyDefault || stored <= 180 || (key === "stillk.panelWidth" && stored <= 220))) return null;
   return Math.min(max, Math.max(min, Math.round(stored)));
+}
+
+function storeWidth(key: string, width: number | null) {
+  localStorage.setItem("stillk.dockedPanels", "1");
+  if (width == null) localStorage.removeItem(key);
+  else localStorage.setItem(key, String(width));
 }
 
 function formatMetrics(metrics: unknown) {
@@ -968,20 +992,45 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
-function clampSidebar(width: number, otherWidth: number) {
-  const overlay = window.innerWidth <= NARROW;
-  const reserved = overlay ? 0 : otherWidth;
-  const cap = overlay ? Math.floor(window.innerWidth * 0.86) : SIDEBAR_MAX;
-  const room = Math.max(SIDEBAR_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
-  return Math.min(SIDEBAR_MAX, cap, room, Math.max(SIDEBAR_MIN, Math.round(width)));
+function defaultSidebar(viewport: number) {
+  return Math.round(Math.min(SIDEBAR_DEFAULT, Math.max(200, viewport * 0.23)));
 }
 
-function clampPanel(width: number, otherWidth: number) {
-  const narrow = window.innerWidth <= NARROW;
-  const reserved = narrow ? 0 : otherWidth;
-  const center = narrow ? 160 : CENTER_MIN;
-  const room = Math.max(PANEL_MIN, window.innerWidth - reserved - center);
-  return Math.min(PANEL_MAX, room, Math.max(PANEL_MIN, Math.round(width)));
+function defaultPanel(viewport: number) {
+  return Math.round(Math.min(PANEL_DEFAULT, Math.max(PANEL_MIN, viewport * 0.26)));
+}
+
+function panelsRoom(viewport: number) {
+  const center = Math.round(Math.min(480, Math.max(280, viewport * 0.4)));
+  return viewport - center;
+}
+
+function clampWidth(width: number, min: number, max: number, viewport: number, otherWidth: number) {
+  const room = viewport >= DOCK_MIN ? Math.max(min, panelsRoom(viewport) - otherWidth) : max;
+  return Math.min(max, room, Math.max(min, Math.round(width)));
+}
+
+function fitPanels(viewport: number, sidebarPref: number | null, panelPref: number | null, sidebarOpen: boolean, panelOpen: boolean) {
+  const sidebar = sidebarPref ?? defaultSidebar(viewport);
+  const panel = panelPref ?? defaultPanel(viewport);
+  if (viewport < DOCK_MIN) return { sidebar, panel };
+  const room = panelsRoom(viewport);
+  if (!sidebarOpen || !panelOpen) {
+    return {
+      sidebar: clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX, viewport, 0),
+      panel: clampWidth(panel, PANEL_MIN, PANEL_MAX, viewport, 0),
+    };
+  }
+  const excess = sidebar + panel - room;
+  if (excess <= 0) return { sidebar, panel };
+  // Shrink both sides in proportion to the slack each has above its minimum.
+  const sidebarSlack = sidebar - SIDEBAR_MIN;
+  const panelSlack = panel - PANEL_MIN;
+  const keep = Math.max(0, 1 - excess / (sidebarSlack + panelSlack));
+  return {
+    sidebar: SIDEBAR_MIN + Math.floor(sidebarSlack * keep),
+    panel: PANEL_MIN + Math.floor(panelSlack * keep),
+  };
 }
 
 function ResizeHandle({
@@ -1147,6 +1196,17 @@ function RightPanel({
   const [agents, setAgents] = useState<AgentRun[]>([]);
   const [startingAgents, setStartingAgents] = useState(false);
   const finishedAgents = useRef("");
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const strip = tabsRef.current;
+    const active = strip?.querySelector<HTMLElement>(".right-tab-item.active");
+    if (!strip || !active) return;
+    const box = strip.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.left < box.left) strip.scrollLeft -= box.left - item.left;
+    else if (item.right > box.right) strip.scrollLeft += item.right - box.right;
+  }, [tab, tabs]);
 
   useEffect(() => {
     if (!projectOpen) {
@@ -1199,7 +1259,7 @@ function RightPanel({
   return (
     <div className="right-panel" onClick={onCloseMenu}>
       <div className="right-head">
-        <div className="right-tabs" role="tablist">
+        <div className="right-tabs" role="tablist" ref={tabsRef}>
           {tabs.map((id) => {
             const info = items.find((item) => item.id === id);
             if (!info) return null;
