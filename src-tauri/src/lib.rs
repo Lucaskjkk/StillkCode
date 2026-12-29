@@ -32,16 +32,48 @@ pub fn run() {
             });
             wait_until_ready(port)?;
             let url = format!("http://127.0.0.1:{port}");
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                 .title("StillkCode")
                 .inner_size(1440.0, 920.0)
-                .min_inner_size(1100.0, 720.0)
+                .min_inner_size(640.0, 480.0)
                 .center()
                 .build()?;
+            fit_window_to_monitor(&window)?;
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o StillkCode");
+}
+
+fn fit_window_to_monitor(window: &tauri::WebviewWindow) -> anyhow::Result<()> {
+    let Some(monitor) = window.current_monitor()? else {
+        return Ok(());
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let area = monitor.work_area();
+    let work_width = area.size.width as f64 / scale;
+    let work_height = area.size.height as f64 / scale;
+    let width = 1440.0_f64.min(work_width).max(640.0);
+    let height = 920.0_f64.min(work_height).max(480.0);
+    window.set_size(tauri::LogicalSize::new(width, height))?;
+    let outer = window.outer_size()?;
+    let inner = window.inner_size()?;
+    let frame_width = (outer.width as f64 - inner.width as f64) / scale;
+    let frame_height = (outer.height as f64 - inner.height as f64) / scale;
+    let fitted_width = (work_width - frame_width).min(width).max(640.0);
+    let fitted_height = (work_height - frame_height).min(height).max(480.0);
+    window.set_size(tauri::LogicalSize::new(fitted_width, fitted_height))?;
+    window.center()?;
+    let outer = window.outer_size()?;
+    let position = window.outer_position()?;
+    let work_right = area.position.x + area.size.width as i32;
+    let work_bottom = area.position.y + area.size.height as i32;
+    let x = position.x.min(work_right - outer.width as i32).max(area.position.x);
+    let y = position.y.min(work_bottom - outer.height as i32).max(area.position.y);
+    if x != position.x || y != position.y {
+        window.set_position(tauri::PhysicalPosition::new(x, y))?;
+    }
+    Ok(())
 }
 
 fn resolve_web_dir(app: &tauri::App) -> anyhow::Result<PathBuf> {

@@ -152,10 +152,11 @@ export default function App() {
   const [remote, setRemote] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [sidebar, setSidebar] = useState(() => window.innerWidth > 820);
-  const [panel, setPanel] = useState(() => window.innerWidth > 820);
-  const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebar(readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX), window.innerWidth > 820 ? PANEL_DEFAULT : 0));
-  const [panelWidth, setPanelWidth] = useState(() => clampPanel(readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX), window.innerWidth > 820 ? SIDEBAR_DEFAULT : 0));
+  const [viewport, setViewport] = useState(() => window.innerWidth);
+  const [sidebar, setSidebar] = useState(() => window.innerWidth >= DOCK_MIN);
+  const [panel, setPanel] = useState(() => window.innerWidth >= DOCK_MIN);
+  const [sidebarPref, setSidebarPref] = useState(() => readStoredWidth("stillk.sidebarWidth", SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX));
+  const [panelPref, setPanelPref] = useState(() => readStoredWidth("stillk.panelWidth", PANEL_DEFAULT, PANEL_MIN, PANEL_MAX));
   const [resizing, setResizing] = useState<"sidebar" | "panel" | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [gitFiles, setGitFiles] = useState<{ path: string; status: string }[]>([]);
@@ -260,9 +261,9 @@ export default function App() {
   }, [projectOpen, view, panelTab]);
 
   useEffect(() => {
-    localStorage.setItem("stillk.sidebarWidth", String(sidebarWidth));
-    localStorage.setItem("stillk.panelWidth", String(panelWidth));
-  }, [sidebarWidth, panelWidth]);
+    storeWidth("stillk.sidebarWidth", sidebarPref);
+    storeWidth("stillk.panelWidth", panelPref);
+  }, [sidebarPref, panelPref]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -294,6 +295,18 @@ export default function App() {
 
   const panelAllowed = view !== "providers" && view !== "pulls" && view !== "issues" && (projectOpen || view === "chat");
   const panelOpen = panel && panelAllowed;
+  const docked = viewport >= DOCK_MIN;
+  const { sidebar: sidebarWidth, panel: panelWidth } = fitPanels(viewport, sidebarPref, panelPref, sidebar, panelOpen);
+
+  function resizeSidebar(width: number) {
+    if (docked && panelOpen && panelWidth !== (panelPref ?? defaultPanel(viewport))) setPanelPref(panelWidth);
+    setSidebarPref(clampWidth(width, SIDEBAR_MIN, SIDEBAR_MAX, viewport, panelOpen ? panelWidth : 0));
+  }
+
+  function resizePanel(width: number) {
+    if (docked && sidebar && sidebarWidth !== (sidebarPref ?? defaultSidebar(viewport))) setSidebarPref(sidebarWidth);
+    setPanelPref(clampWidth(width, PANEL_MIN, PANEL_MAX, viewport, sidebar ? sidebarWidth : 0));
+  }
 
   function openPanelTab(next: PanelTab) {
     setPanelTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
@@ -301,7 +314,7 @@ export default function App() {
     setPanelMenu(false);
     setPanel(true);
     if (next === "code") {
-      setPanelWidth((width) => (width <= PANEL_DEFAULT ? clampPanel(520, sidebar ? sidebarWidth : 0) : width));
+      setPanelPref((width) => ((width ?? PANEL_DEFAULT) <= PANEL_DEFAULT ? 520 : width));
     }
   }
 
@@ -330,14 +343,20 @@ export default function App() {
   }
 
   useEffect(() => {
-    const fitPanels = () => {
-      setSidebarWidth((width) => clampSidebar(width, panelOpen ? panelWidth : 0));
-      setPanelWidth((width) => clampPanel(width, sidebar ? sidebarWidth : 0));
+    let wasDocked = window.innerWidth >= DOCK_MIN;
+    const onResize = () => {
+      const width = window.innerWidth;
+      const isDocked = width >= DOCK_MIN;
+      setViewport(width);
+      if (isDocked !== wasDocked) {
+        wasDocked = isDocked;
+        setSidebar(isDocked);
+        setPanel(isDocked);
+      }
     };
-    fitPanels();
-    window.addEventListener("resize", fitPanels);
-    return () => window.removeEventListener("resize", fitPanels);
-  }, [panelOpen, sidebar, panelWidth, sidebarWidth]);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const visibleChats = chats.filter((chat) =>
     `${chat.title} ${chat.mode} ${chat.model} ${chat.branch || ""}`.toLowerCase().includes(query.toLowerCase()),
@@ -387,7 +406,7 @@ export default function App() {
       setPanelTabs(["diff"]);
       setPanelTab("diff");
     }
-    setPanel(true);
+    if (window.innerWidth >= DOCK_MIN) setPanel(true);
     setError("");
     setRepoPopup(false);
     setOpenMenu(false);
@@ -565,7 +584,7 @@ export default function App() {
               modes[chat.mode]?.label || chat.mode
             )}
           </span>
-          <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>
+          {isConnectProvider(chat.model) ? null : <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>}
         </div>
       </button>
     );
@@ -573,10 +592,11 @@ export default function App() {
 
   return (
     <div
-      className={`app mode-${mode} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
+      className={`app mode-${mode} ${docked ? "" : "overlay-panels"} ${sidebar ? "" : "sidebar-collapsed"} ${panelOpen ? "" : "panel-collapsed"}${resizing ? " resizing" : ""}`}
       data-mode={mode}
       style={{ "--sidebar-width": `${sidebarWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
+      {!docked && (sidebar || panelOpen) ? <button className="scrim" type="button" aria-label="Close" onClick={() => { setSidebar(false); setPanel(false); }} /> : null}
       <aside className="sidebar">
         {sidebar ? (
           <ResizeHandle
@@ -584,8 +604,8 @@ export default function App() {
             width={sidebarWidth}
             min={SIDEBAR_MIN}
             max={SIDEBAR_MAX}
-            onResize={(width) => setSidebarWidth(clampSidebar(width, panelOpen ? panelWidth : 0))}
-            onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+            onResize={resizeSidebar}
+            onReset={() => setSidebarPref(null)}
             onDrag={(active) => setResizing(active ? "sidebar" : null)}
           />
         ) : null}
@@ -695,20 +715,20 @@ export default function App() {
             <span>/</span>
             <b>{view === "chat" ? modeInfo.label : view === "providers" ? t("settings") : view === "pulls" ? t("pullRequests") : view === "issues" ? t("issues") : view === "datasets" ? t("data") : view === "experiments" ? t("train") : view === "registry" ? t("models") : view === "pipelines" ? t("deploy") : view}</b>
           </div>
+          {projectOpen ? (
+            <div className="view-switch">
+              {([
+                ["chat", t("chat")],
+                ["datasets", t("data")],
+                ["experiments", t("train")],
+                ["registry", t("models")],
+                ["pipelines", t("deploy")],
+              ] as [View, string][]).map(([id, label]) => (
+                <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
+              ))}
+            </div>
+          ) : null}
           <div className="top-actions">
-            {projectOpen ? (
-              <div className="view-switch">
-                {([
-                  ["chat", t("chat")],
-                  ["datasets", t("data")],
-                  ["experiments", t("train")],
-                  ["registry", t("models")],
-                  ["pipelines", t("deploy")],
-                ] as [View, string][]).map(([id, label]) => (
-                  <button key={id} className={`chip ${view === id ? "on" : ""}`} onClick={() => showView(id)}>{label}</button>
-                ))}
-              </div>
-            ) : null}
             <button className={`chip ${view === "providers" ? "on" : ""}`} onClick={() => showView("providers")}>{t("settings")}</button>
             <button className={`icon-btn ${terminal ? "on" : ""}`} onClick={() => setTerminal((value) => !value)} title={t("terminal")}>
               <TerminalSquare size={15} />
@@ -730,7 +750,7 @@ export default function App() {
         ) : null}
         <div className="canvas">
           {view === "chat" ? (
-            <div className="chat-stage">
+            <div className={`chat-stage ${messages.length === 0 ? "empty" : ""}`}>
               <div className="chat-scroll">
                 <div className="chat">
                   {messages.length === 0 && !projectOpen ? (
@@ -768,6 +788,48 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      <div className="project-facts">
+                        <div>
+                          <span>{t("branch")}</span>
+                          <strong>{branchLabel}</strong>
+                        </div>
+                        <div>
+                          <span>{t("changed")}</span>
+                          <strong>{gitFiles.length}</strong>
+                        </div>
+                        <div>
+                          <span>{t("train")}</span>
+                          <strong>{latestAccuracy != null ? Number(latestAccuracy).toFixed(3) : latestRun ? latestRun.status : "—"}</strong>
+                        </div>
+                      </div>
+                      <p className="muted project-fact-note">
+                        {latestRun
+                          ? `${latestRun.name} · ${latestRun.status}${latestRun.started_at ? ` · ${String(latestRun.started_at).replace("T", " ").slice(0, 16)}` : ""}`
+                          : t("noRuns")}
+                        {gitFiles.length ? ` · ${t("filesChanged", { count: String(gitFiles.length) })}` : ""}
+                      </p>
+                      {runs.length ? (
+                        <div className="project-history">
+                          <h3>{t("history")}</h3>
+                          {runs.slice(0, 5).map((run) => {
+                            const accuracy = [...(run.metrics || [])].reverse().find((metric: { key: string }) => metric.key === "accuracy");
+                            return (
+                              <div key={run.id} className="runline">
+                                <div>
+                                  <strong>{run.name}</strong>
+                                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                                </div>
+                                {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      {gitFiles.length ? (
+                        <ul className="plain project-changes">
+                          {gitFiles.slice(0, 6).map((file) => <li key={file.path}>{file.status} {file.path}</li>)}
+                        </ul>
+                      ) : null}
                       <div className="suggests">
                         {modeInfo.suggestions.map((item) => (
                           <button key={item} className="suggest" disabled={!canChat} onClick={() => send(item)}>{item}</button>
@@ -850,8 +912,8 @@ export default function App() {
             width={panelWidth}
             min={PANEL_MIN}
             max={PANEL_MAX}
-            onResize={(width) => setPanelWidth(clampPanel(width, sidebar ? sidebarWidth : 0))}
-            onReset={() => setPanelWidth(PANEL_DEFAULT)}
+            onResize={resizePanel}
+            onReset={() => setPanelPref(null)}
             onDrag={(active) => setResizing(active ? "panel" : null)}
           />
         ) : null}
@@ -897,20 +959,30 @@ export default function App() {
   );
 }
 
+// Matches the desktop window's minimum width, so both sidebars stay docked there.
+const DOCK_MIN = 640;
 const SIDEBAR_DEFAULT = 280;
-const SIDEBAR_MIN = 180;
+const SIDEBAR_MIN = 160;
 const SIDEBAR_MAX = 520;
 const PANEL_DEFAULT = 292;
-const PANEL_MIN = 220;
+const PANEL_MIN = 200;
 const PANEL_MAX = 960;
-const CENTER_MIN = 700;
 
-function readStoredWidth(key: string, fallback: number, min: number, max: number) {
+// null means "automatic": the width follows the window size.
+function readStoredWidth(key: string, legacyDefault: number, min: number, max: number): number | null {
   const raw = localStorage.getItem(key);
-  if (raw == null || raw === "") return fallback;
+  if (raw == null || raw === "") return null;
   const stored = Number(raw);
-  if (!Number.isFinite(stored)) return fallback;
+  if (!Number.isFinite(stored)) return null;
+  // Older builds persisted the default width and widths squeezed to their minimums.
+  if (!localStorage.getItem("stillk.dockedPanels") && (stored === legacyDefault || stored <= 180 || (key === "stillk.panelWidth" && stored <= 220))) return null;
   return Math.min(max, Math.max(min, Math.round(stored)));
+}
+
+function storeWidth(key: string, width: number | null) {
+  localStorage.setItem("stillk.dockedPanels", "1");
+  if (width == null) localStorage.removeItem(key);
+  else localStorage.setItem(key, String(width));
 }
 
 function formatMetrics(metrics: unknown) {
@@ -920,20 +992,45 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
-function clampSidebar(width: number, otherWidth: number) {
-  const overlay = window.innerWidth <= 820;
-  const reserved = overlay ? 0 : otherWidth;
-  const cap = overlay ? Math.floor(window.innerWidth * 0.86) : SIDEBAR_MAX;
-  const room = Math.max(SIDEBAR_MIN, window.innerWidth - reserved - (overlay ? 0 : CENTER_MIN));
-  return Math.min(SIDEBAR_MAX, cap, room, Math.max(SIDEBAR_MIN, Math.round(width)));
+function defaultSidebar(viewport: number) {
+  return Math.round(Math.min(SIDEBAR_DEFAULT, Math.max(200, viewport * 0.23)));
 }
 
-function clampPanel(width: number, otherWidth: number) {
-  const narrow = window.innerWidth <= 820;
-  const reserved = narrow ? 0 : otherWidth;
-  const center = narrow ? 160 : CENTER_MIN;
-  const room = Math.max(PANEL_MIN, window.innerWidth - reserved - center);
-  return Math.min(PANEL_MAX, room, Math.max(PANEL_MIN, Math.round(width)));
+function defaultPanel(viewport: number) {
+  return Math.round(Math.min(PANEL_DEFAULT, Math.max(PANEL_MIN, viewport * 0.26)));
+}
+
+function panelsRoom(viewport: number) {
+  const center = Math.round(Math.min(480, Math.max(280, viewport * 0.4)));
+  return viewport - center;
+}
+
+function clampWidth(width: number, min: number, max: number, viewport: number, otherWidth: number) {
+  const room = viewport >= DOCK_MIN ? Math.max(min, panelsRoom(viewport) - otherWidth) : max;
+  return Math.min(max, room, Math.max(min, Math.round(width)));
+}
+
+function fitPanels(viewport: number, sidebarPref: number | null, panelPref: number | null, sidebarOpen: boolean, panelOpen: boolean) {
+  const sidebar = sidebarPref ?? defaultSidebar(viewport);
+  const panel = panelPref ?? defaultPanel(viewport);
+  if (viewport < DOCK_MIN) return { sidebar, panel };
+  const room = panelsRoom(viewport);
+  if (!sidebarOpen || !panelOpen) {
+    return {
+      sidebar: clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX, viewport, 0),
+      panel: clampWidth(panel, PANEL_MIN, PANEL_MAX, viewport, 0),
+    };
+  }
+  const excess = sidebar + panel - room;
+  if (excess <= 0) return { sidebar, panel };
+  // Shrink both sides in proportion to the slack each has above its minimum.
+  const sidebarSlack = sidebar - SIDEBAR_MIN;
+  const panelSlack = panel - PANEL_MIN;
+  const keep = Math.max(0, 1 - excess / (sidebarSlack + panelSlack));
+  return {
+    sidebar: SIDEBAR_MIN + Math.floor(sidebarSlack * keep),
+    panel: PANEL_MIN + Math.floor(panelSlack * keep),
+  };
 }
 
 function ResizeHandle({
@@ -1099,6 +1196,17 @@ function RightPanel({
   const [agents, setAgents] = useState<AgentRun[]>([]);
   const [startingAgents, setStartingAgents] = useState(false);
   const finishedAgents = useRef("");
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const strip = tabsRef.current;
+    const active = strip?.querySelector<HTMLElement>(".right-tab-item.active");
+    if (!strip || !active) return;
+    const box = strip.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.left < box.left) strip.scrollLeft -= box.left - item.left;
+    else if (item.right > box.right) strip.scrollLeft += item.right - box.right;
+  }, [tab, tabs]);
 
   useEffect(() => {
     if (!projectOpen) {
@@ -1151,7 +1259,7 @@ function RightPanel({
   return (
     <div className="right-panel" onClick={onCloseMenu}>
       <div className="right-head">
-        <div className="right-tabs" role="tablist">
+        <div className="right-tabs" role="tablist" ref={tabsRef}>
           {tabs.map((id) => {
             const info = items.find((item) => item.id === id);
             if (!info) return null;
@@ -1593,7 +1701,7 @@ function ProviderView({
                 <ProviderLogo kind={item.kind} />
                 <span className="provider-copy">
                   <strong>{saved?.name || (item.kind === "custom" ? t("customProvider") : item.name)}</strong>
-                  <small className={connected ? "ok" : "bad"}>
+                  <small className={connected ? "ok" : ""}>
                     {saved ? (saved.enabled ? (connected ? t("connected") : t("noKey")) : t("disabled")) : t("notConnected")}
                     {saved ? ` · ${saved.model}` : ""}
                   </small>
@@ -1617,7 +1725,7 @@ function ProviderView({
           </div>
           <div className="detail-block">
             <strong>{t("status")}</strong>
-            <p className={selected ? "ok" : "bad"}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
+            <p className={selected ? "ok" : ""}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
           </div>
           <label>{t("displayName")}<input value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label>{t("baseUrl")}<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
@@ -2223,37 +2331,41 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
         <article className="card">
           <h2>{t("nullsStats")}</h2>
           {profile ? (
-            <table>
-              <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th>{t("nulls")}</th><th>{t("mean")}</th><th>{t("deviation")}</th></tr></thead>
-              <tbody>
-                {profile.columns_profile.map((col: any) => (
-                  <tr key={col.name}>
-                    <td>{col.name}</td><td>{col.dtype}</td>
-                    <td>{col.nulls} ({Math.round(col.null_ratio * 100)}%)</td>
-                    <td>{col.mean?.toFixed?.(3) ?? "—"}</td>
-                    <td>{col.std?.toFixed?.(3) ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TableScroll>
+              <table className="num-table">
+                <thead><tr><th>{t("column")}</th><th>{t("type")}</th><th className="num">{t("nulls")}</th><th className="num">{t("mean")}</th><th className="num">{t("deviation")}</th></tr></thead>
+                <tbody>
+                  {profile.columns_profile.map((col: any) => (
+                    <tr key={col.name}>
+                      <td>{col.name}</td><td>{col.dtype}</td>
+                      <td className="num">{col.nulls} ({Math.round(col.null_ratio * 100)}%)</td>
+                      <td className="num">{col.mean?.toFixed?.(3) ?? "—"}</td>
+                      <td className="num">{col.std?.toFixed?.(3) ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           ) : null}
         </article>
         <article className="card">
           <h2>{t("correlation")}</h2>
           {corr ? (
-            <table>
-              <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name}>{name}</th>)}</tr></thead>
-              <tbody>
-                {corr.columns.map((row: string, i: number) => (
-                  <tr key={row}>
-                    <th>{row}</th>
-                    {corr.values[i].map((value: number | null, j: number) => (
-                      <td key={j}>{value == null ? "—" : value.toFixed(2)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TableScroll>
+              <table className="num-table">
+                <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name} className="num">{breakableName(name)}</th>)}</tr></thead>
+                <tbody>
+                  {corr.columns.map((row: string, i: number) => (
+                    <tr key={row}>
+                      <th>{row}</th>
+                      {corr.values[i].map((value: number | null, j: number) => (
+                        <td key={j} className="num">{value == null ? "—" : value.toFixed(2)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           ) : null}
         </article>
         <article className="card">
@@ -2269,10 +2381,10 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={hist}>
                 <CartesianGrid stroke="#222" />
-                <XAxis dataKey="name" stroke="#8f8f8f" />
+                <XAxis dataKey="name" stroke="#8f8f8f" minTickGap={20} tick={{ fontSize: 11 }} />
                 <YAxis stroke="#8f8f8f" />
                 <Tooltip />
-                <Bar dataKey="count" fill="#6d8cff" />
+                <Bar dataKey="count" fill="#9aa3b2" />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -2283,12 +2395,12 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
       </div>
       <article className="card">
         <h2>{t("sqlDatabases")}</h2>
-        <div className="row">
+        <div className="row sql-form">
           <select value={engine} onChange={(e) => setEngine(e.target.value)}>
             <option value="postgres">PostgreSQL</option>
             <option value="mysql">MySQL</option>
           </select>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input className="sql-url" value={url} onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
         </div>
         <textarea className="field" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="solid" onClick={async () => {
@@ -2300,17 +2412,62 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
   );
 }
 
+function numericColumn(table: Table, index: number) {
+  return table.rows.some((row) => {
+    const cell = row[index];
+    if (cell == null || cell === "") return false;
+    return typeof cell === "number" || (typeof cell === "string" && cell.trim() !== "" && !Number.isNaN(Number(cell)));
+  });
+}
+
+function breakableName(name: string) {
+  return name.split("_").map((part, index, parts) => (
+    <span key={index}>{part}{index < parts.length - 1 ? <>_<wbr /></> : null}</span>
+  ));
+}
+
 function DataTable({ table }: { table: Table }) {
+  const numeric = table.columns.map((_, index) => numericColumn(table, index));
   return (
-    <div className="scroll">
-      <table>
-        <thead><tr>{table.columns.map((col) => <th key={col}>{col}</th>)}</tr></thead>
+    <TableScroll className="scroll">
+      <table className="num-table">
+        <thead><tr>{table.columns.map((col, index) => <th key={col} className={numeric[index] ? "num" : ""}>{breakableName(col)}</th>)}</tr></thead>
         <tbody>
           {table.rows.slice(0, 40).map((row, idx) => (
-            <tr key={idx}>{row.map((cell, cidx) => <td key={cidx} className={cell == null ? "null" : ""}>{cell ?? "null"}</td>)}</tr>
+            <tr key={idx}>{row.map((cell, cidx) => <td key={cidx} className={`${numeric[cidx] ? "num" : ""} ${cell == null ? "null" : ""}`.trim()}>{cell ?? "null"}</td>)}</tr>
           ))}
         </tbody>
       </table>
+    </TableScroll>
+  );
+}
+
+function TableScroll({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    sync();
+    const frame = requestAnimationFrame(sync);
+    el.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  });
+  return (
+    <div className={`table-frame ${edges.left ? "can-left" : ""} ${edges.right ? "can-right" : ""}`.trim()}>
+      <div ref={ref} className={`table-scroll ${className}`.trim()}>{children}</div>
     </div>
   );
 }
@@ -2340,30 +2497,34 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
         <button className="ghost" onClick={() => refresh()}>{t("refreshRuns")}</button>
         <button className="solid" onClick={async () => { try { await api("/api/train/sample", { method: "POST" }); await refresh(); } catch (err) { onError((err as Error).message); } }}>{t("newTraining")}</button>
       </div>
-      <div className="grid2">
-        <article className="card">
+      <div className="grid2 train-grid">
+        <article className="card history-card">
           <h2>{t("history")}</h2>
           {runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
-          {runs.map((run) => (
-            <div key={run.id} className="runline">
-              <div>
-                <strong>{run.name}</strong>
-                <div className="muted">{run.status}</div>
+          {runs.map((run) => {
+            const accuracy = [...(run.metrics || [])].reverse().find((metric: { key: string }) => metric.key === "accuracy");
+            return (
+              <div key={run.id} className="runline">
+                <div>
+                  <strong>{run.name}</strong>
+                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                </div>
+                {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </article>
-        <article className="card">
+        <article className="card chart-card">
           <h2>{t("lossAccuracy")}</h2>
           <div className="chart tall">
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chart}>
+              <LineChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                 <CartesianGrid stroke="#222" />
-                <XAxis dataKey="step" stroke="#8f8f8f" />
-                <YAxis stroke="#8f8f8f" />
+                <XAxis dataKey="step" stroke="#8f8f8f" minTickGap={28} interval="preserveStartEnd" tick={{ fontSize: 11 }} />
+                <YAxis stroke="#8f8f8f" width={36} tick={{ fontSize: 11 }} />
                 <Tooltip />
                 <Legend />
-                {keys.map((key, idx) => <Line key={key} type="monotone" dataKey={key} stroke={["#6d8cff", "#fbbf24", "#34d399", "#f87171"][idx % 4]} dot={false} />)}
+                {keys.map((key, idx) => <Line key={key} type="monotone" dataKey={key} stroke={["#e6e8ec", "#c4b48a", "#8fbfa3", "#c98989"][idx % 4]} strokeDasharray={key.endsWith("accuracy") ? "6 4" : undefined} dot={false} />)}
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -2391,20 +2552,23 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
   const versions = model?.versions ?? [];
   return (
     <section className="page">
-      <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
+      <div className="toolbar">
+        <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
+      </div>
       {models.length === 0 ? <p className="muted">{t("noModels")}</p> : null}
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
-          <table>
-            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th></th></tr></thead>
+          <TableScroll>
+          <table className="model-table">
+            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
             <tbody>
               {item.versions.map((version: any) => (
                 <tr key={version.id}>
-                  <td>v{version.version}</td>
-                  <td>{version.stage}</td>
-                  <td className="metrics-cell">{formatMetrics(version.metrics)}</td>
-                  <td>{version.artifact_path}</td>
+                  <td data-label={t("version")}>v{version.version}</td>
+                  <td data-label={t("stage")}>{version.stage}</td>
+                  <td className="metrics-cell" data-label={t("metrics")}>{formatMetrics(version.metrics)}</td>
+                  <td data-label={t("artifact")}>{version.artifact_path}</td>
                   <td className="model-actions">
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>{t("production")}</button>
                     <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>{t("export")}</button>
@@ -2413,6 +2577,7 @@ function RegistryView({ onError }: { onError: (value: string) => void }) {
               ))}
             </tbody>
           </table>
+          </TableScroll>
         </article>
       ))}
       <article className="card">
@@ -2477,7 +2642,17 @@ function PipelineView({ onError }: { onError: (value: string) => void }) {
             await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
             await refresh();
           }}>{t("publishLatest")}</button>
-          <ul className="plain">{deployments.map((item) => <li key={item.id}>{item.name} · {item.status}</li>)}</ul>
+          <div className="deploy-list">
+            {deployments.map((item) => (
+              <div key={item.id} className="runline">
+                <div>
+                  <strong>{item.name}</strong>
+                  <div className="muted">v{item.version} · {item.endpoint}{item.created_at ? ` · ${String(item.created_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                </div>
+                <span>{item.status}</span>
+              </div>
+            ))}
+          </div>
           <textarea className="field" value={features} onChange={(e) => setFeatures(e.target.value)} />
           <button className="ghost" onClick={async () => {
             const deployment = deployments[0];

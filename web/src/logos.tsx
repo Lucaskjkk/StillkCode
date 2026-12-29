@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
-function Mark({ children, bg }: { children: ReactNode; bg: string }) {
+function Mark({ children }: { children: ReactNode; bg?: string }) {
   return (
-    <span className="logo-mark" style={{ background: bg }}>
+    <span className="logo-mark">
       {children}
     </span>
   );
@@ -55,7 +55,7 @@ export function ProviderLogo({ kind }: { kind: string }) {
     case "ollama":
       return (
         <Mark bg="#fff">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#111" d="M8 8.5c0-2 1.3-3.5 4-3.5s4 1.5 4 3.5V11h1.5v5.5A3.5 3.5 0 0 1 14 20h-4a3.5 3.5 0 0 1-3.5-3.5V11H8V8.5Zm2 0V11h4V8.5c0-.8-.6-1.5-2-1.5s-2 .7-2 1.5Zm0 5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#e6e8ec" d="M8 8.5c0-2 1.3-3.5 4-3.5s4 1.5 4 3.5V11h1.5v5.5A3.5 3.5 0 0 1 14 20h-4a3.5 3.5 0 0 1-3.5-3.5V11H8V8.5Zm2 0V11h4V8.5c0-.8-.6-1.5-2-1.5s-2 .7-2 1.5Zm0 5.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>
         </Mark>
       );
     default:
@@ -72,7 +72,7 @@ export function RepoLogo({ kind }: { kind: string }) {
     case "github":
       return (
         <Mark bg="#f4f4f5">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#111" d="M12 3.5a8.5 8.5 0 0 0-2.7 16.6c.4.1.6-.2.6-.4v-1.5c-2.4.5-2.9-1-2.9-1-.4-1-.9-1.3-.9-1.3-.8-.5.1-.5.1-.5.8.1 1.3.9 1.3.9.8 1.3 2 1 2.5.7.1-.6.3-1 .6-1.2-1.9-.2-3.9-1-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.4.9a8.2 8.2 0 0 1 4.4 0c1.7-1.1 2.4-.9 2.4-.9.5 1.2.2 2.1.1 2.3.6.6.9 1.4.9 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.6v2.3c0 .2.2.5.6.4A8.5 8.5 0 0 0 12 3.5Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#e6e8ec" d="M12 3.5a8.5 8.5 0 0 0-2.7 16.6c.4.1.6-.2.6-.4v-1.5c-2.4.5-2.9-1-2.9-1-.4-1-.9-1.3-.9-1.3-.8-.5.1-.5.1-.5.8.1 1.3.9 1.3.9.8 1.3 2 1 2.5.7.1-.6.3-1 .6-1.2-1.9-.2-3.9-1-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.4.9a8.2 8.2 0 0 1 4.4 0c1.7-1.1 2.4-.9 2.4-.9.5 1.2.2 2.1.1 2.3.6.6.9 1.4.9 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.6v2.3c0 .2.2.5.6.4A8.5 8.5 0 0 0 12 3.5Z"/></svg>
         </Mark>
       );
     case "gitlab":
