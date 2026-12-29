@@ -1512,8 +1512,18 @@ async fn copilot_ask(State(state): State<AppState>, Json(body): Json<AskBody>) -
 }
 
 async fn list_chats(State(state): State<AppState>) -> ApiResult<Value> {
-    let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.list_chats()?)))
+    let mut chats = state.inner.lock().store.list_chats()?;
+    // Chats created before branch tracking show the branch their next message will use.
+    let mut branches = std::collections::HashMap::new();
+    for chat in chats.iter_mut().filter(|chat| chat.branch.is_none()) {
+        if let Some(path) = &chat.project_path {
+            chat.branch = branches
+                .entry(path.clone())
+                .or_insert_with(|| git::head_branch(std::path::Path::new(path)))
+                .clone();
+        }
+    }
+    Ok(Json(json!(chats)))
 }
 
 #[derive(Deserialize)]

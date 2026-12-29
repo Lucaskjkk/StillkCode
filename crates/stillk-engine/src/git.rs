@@ -51,6 +51,28 @@ pub fn is_repo_root(root: &Path) -> bool {
     root.join(".git").exists()
 }
 
+/// Reads the checked-out branch from `.git/HEAD` without spawning git.
+pub fn head_branch(root: &Path) -> Option<String> {
+    let dot_git = root.join(".git");
+    let git_dir = if dot_git.is_file() {
+        let link = std::fs::read_to_string(&dot_git).ok()?;
+        root.join(link.trim().strip_prefix("gitdir:")?.trim())
+    } else {
+        dot_git
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref:") {
+        // reftable repositories keep a placeholder here.
+        Some(target) => target
+            .trim()
+            .strip_prefix("refs/heads/")
+            .filter(|name| !name.is_empty() && *name != ".invalid")
+            .map(str::to_string),
+        None => (!head.is_empty()).then(|| "HEAD".to_string()),
+    }
+}
+
 pub fn status(root: &Path) -> GitStatus {
     if !is_repo_root(root) {
         return GitStatus {

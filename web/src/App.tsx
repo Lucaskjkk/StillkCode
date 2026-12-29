@@ -568,24 +568,20 @@ export default function App() {
   }
 
   function renderThread(chat: ChatItem) {
+    const title = isDefaultChatTitle(chat.title) ? t("newChat") : chat.title;
+    const active = view === "chat" && chatId === chat.id;
     return (
       <button
         key={chat.id}
-        className={`thread mode-${chat.mode} ${view === "chat" && chatId === chat.id ? "active" : ""}`}
+        className={`thread ${active ? "active" : ""}`}
+        title={chat.branch ? `${title} · ${chat.branch}` : title}
+        aria-current={active ? "true" : undefined}
         onClick={() => openChat(chat.id)}
       >
-        <strong>{isDefaultChatTitle(chat.title) ? t("newChat") : chat.title}</strong>
-        <div className="thread-top">
-          <span className="proj">
-            <i className={`glyph ${chat.mode}`}>{chat.mode === "training" ? "TR" : chat.mode === "dataset" ? "DS" : "PR"}</i>
-            {chat.branch ? (
-              <span className="branch-pill"><GitBranch size={11} />{chat.branch}</span>
-            ) : (
-              modes[chat.mode]?.label || chat.mode
-            )}
-          </span>
-          {isConnectProvider(chat.model) ? null : <span>{chatAgentLabel(providers, chat.model, connectLabel)}</span>}
-        </div>
+        <strong>{title}</strong>
+        {chat.branch ? (
+          <span className="thread-branch"><GitBranch size={12} /><span>{chat.branch}</span></span>
+        ) : null}
       </button>
     );
   }
@@ -652,12 +648,8 @@ export default function App() {
             const active = projectOpen && samePath(project.path, workspace);
             return (
               <div key={project.id} className={`proj-group ${active ? "active" : ""}`}>
-                <button className="proj-head" title={project.path} onClick={() => openFolderPath(project.path).catch((err: Error) => setError(err.message))}>
-                  <Folder size={14} />
+                <button className="proj-head" title={project.path} aria-current={active ? "true" : undefined} onClick={() => openFolderPath(project.path).catch((err: Error) => setError(err.message))}>
                   <span className="proj-name">{project.name}</span>
-                  {active && branch !== "no-git" && branch !== "sem-git" ? (
-                    <span className="branch-pill"><GitBranch size={11} />{branch}</span>
-                  ) : null}
                 </button>
                 {projectChats.map((chat) => renderThread(chat))}
                 {active && projectChats.length === 0 ? (
