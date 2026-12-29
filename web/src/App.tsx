@@ -2353,7 +2353,7 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
           {corr ? (
             <TableScroll>
               <table className="num-table">
-                <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name} className="num">{name}</th>)}</tr></thead>
+                <thead><tr><th></th>{corr.columns.map((name: string) => <th key={name} className="num">{breakableName(name)}</th>)}</tr></thead>
                 <tbody>
                   {corr.columns.map((row: string, i: number) => (
                     <tr key={row}>
@@ -2420,12 +2420,18 @@ function numericColumn(table: Table, index: number) {
   });
 }
 
+function breakableName(name: string) {
+  return name.split("_").map((part, index, parts) => (
+    <span key={index}>{part}{index < parts.length - 1 ? <>_<wbr /></> : null}</span>
+  ));
+}
+
 function DataTable({ table }: { table: Table }) {
   const numeric = table.columns.map((_, index) => numericColumn(table, index));
   return (
     <TableScroll className="scroll">
       <table className="num-table">
-        <thead><tr>{table.columns.map((col, index) => <th key={col} className={numeric[index] ? "num" : ""}>{col}</th>)}</tr></thead>
+        <thead><tr>{table.columns.map((col, index) => <th key={col} className={numeric[index] ? "num" : ""}>{breakableName(col)}</th>)}</tr></thead>
         <tbody>
           {table.rows.slice(0, 40).map((row, idx) => (
             <tr key={idx}>{row.map((cell, cidx) => <td key={cidx} className={`${numeric[cidx] ? "num" : ""} ${cell == null ? "null" : ""}`.trim()}>{cell ?? "null"}</td>)}</tr>

@@ -1529,11 +1529,16 @@ pre {
 .sidebar { container: sidebar / inline-size; }
 .right-panel { container: rpanel / inline-size; }
 .proj-group .thread { grid-template-columns: minmax(0, 1fr); }
+.thread-top { flex-wrap: wrap; row-gap: var(--space-1); }
+.thread-top .proj { flex-shrink: 0; max-width: 100%; }
 @container sidebar (max-width: 230px) {
-  .proj-head .branch-pill { display: none; }
+  .proj-head { flex-wrap: wrap; row-gap: var(--space-1); }
+  .proj-name { flex-basis: calc(100% - 24px); }
+  .proj-head .branch-pill { margin-left: 22px; }
   .proj-group .thread { padding-left: var(--space-4); }
-  .thread-top { flex-wrap: wrap; row-gap: var(--space-1); }
-  .thread-top .proj { flex-shrink: 0; max-width: 100%; }
+}
+@container stage (max-width: 380px) {
+  .page .num-table thead th { white-space: normal; }
 }
 @container rpanel (max-width: 320px) {
   .code-pane-bar { flex-wrap: wrap; }
