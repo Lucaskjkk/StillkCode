@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
+
 
 class Stillk:
     def __init__(self, base: str = "http://127.0.0.1:7420") -> None:
@@ -16,8 +18,17 @@ class Stillk:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(body)
+                message = payload.get("error") or body
+            except json.JSONDecodeError:
+                message = body or str(err)
+            raise RuntimeError(message) from err
 
     def experiment(self, name: str) -> dict:
         return self._post("/api/experiments", {"name": name})

@@ -114,11 +114,18 @@ pub fn analyze_project(root: &Path) -> Result<CopilotReport> {
         }
     }
 
-    if findings.iter().any(|f| f.title.contains("leakage") || f.title.contains("alvo")) {
+    if findings
+        .iter()
+        .any(|f| f.title.contains("leakage") || f.title.contains("alvo"))
+    {
         suggestions.push("Separe o alvo antes de qualquer transformação e valide o split temporal se houver datas.".into());
     }
-    suggestions.push("Registre hiperparâmetros e métricas em cada treino para comparar runs sem planilha.".into());
-    suggestions.push("Guarde o dataset de referência do deploy para medir data drift depois.".into());
+    suggestions.push(
+        "Registre hiperparâmetros e métricas em cada treino para comparar runs sem planilha."
+            .into(),
+    );
+    suggestions
+        .push("Guarde o dataset de referência do deploy para medir data drift depois.".into());
 
     let preferred = datasets
         .iter()
@@ -224,7 +231,11 @@ pub fn generate_pipeline(root: &Path, dataset_rel: Option<&str>) -> Option<Strin
         .iter()
         .find(|c| {
             let name = c.name.to_ascii_lowercase();
-            name == "target" || name == "label" || name == "species" || name == "class" || name == "y"
+            name == "target"
+                || name == "label"
+                || name == "species"
+                || name == "class"
+                || name == "y"
         })
         .map(|c| c.name.clone())
         .or_else(|| profile.columns_profile.last().map(|c| c.name.clone()))?;
@@ -303,7 +314,10 @@ fn collect_sources(root: &Path) -> Vec<String> {
             continue;
         }
         let rel = rel_from_root(root, entry.path());
-        if rel.split('/').any(|p| p.starts_with('.') || p == "node_modules" || p == "target") {
+        if rel
+            .split('/')
+            .any(|p| p.starts_with('.') || p == "node_modules" || p == "target")
+        {
             continue;
         }
         if files::language_for(&rel).is_some()
@@ -321,7 +335,8 @@ fn collect_sources(root: &Path) -> Vec<String> {
 
 fn scan_leakage(path: &str, text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let target_in_features = Regex::new(r#"(?i)(features|X)\s*=\s*.*\b(target|label|species)\b"#).ok();
+    let target_in_features =
+        Regex::new(r#"(?i)(features|X)\s*=\s*.*\b(target|label|species)\b"#).ok();
     if target_in_features
         .as_ref()
         .map(|re| re.is_match(text))
@@ -334,7 +349,10 @@ fn scan_leakage(path: &str, text: &str) -> Vec<Finding> {
             path: Some(path.into()),
         });
     }
-    if text.contains("fit(") && text.contains("test") && text.contains("scaler") && !text.contains("transform(")
+    if text.contains("fit(")
+        && text.contains("test")
+        && text.contains("scaler")
+        && !text.contains("transform(")
     {
         findings.push(Finding {
             severity: "medium".into(),
@@ -352,7 +370,8 @@ fn scan_training_errors(path: &str, text: &str) -> Vec<Finding> {
         findings.push(Finding {
             severity: "high".into(),
             title: "Erro de treinamento registrado no arquivo".into(),
-            detail: "O arquivo contém um traceback ou falta de memória. Revise o último run.".into(),
+            detail: "O arquivo contém um traceback ou falta de memória. Revise o último run."
+                .into(),
             path: Some(path.into()),
         });
     }
@@ -434,7 +453,9 @@ fn suggest_features(root: &Path) -> Result<String> {
         }
     }
     if corr.columns.len() >= 2 {
-        lines.push("- Remova uma de cada par com correlação muito alta para reduzir redundância.".into());
+        lines.push(
+            "- Remova uma de cada par com correlação muito alta para reduzir redundância.".into(),
+        );
     }
     Ok(lines.join("\n"))
 }

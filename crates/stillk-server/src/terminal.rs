@@ -19,7 +19,9 @@ pub async fn handle(socket: WebSocket, cwd: PathBuf) {
         Err(err) => {
             let (mut sender, _) = socket.split();
             let _ = sender
-                .send(Message::Text(format!("terminal indisponível: {err}").into()))
+                .send(Message::Text(
+                    format!("terminal indisponível: {err}").into(),
+                ))
                 .await;
             return;
         }

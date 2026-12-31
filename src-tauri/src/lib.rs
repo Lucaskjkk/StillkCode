@@ -68,8 +68,14 @@ fn fit_window_to_monitor(window: &tauri::WebviewWindow) -> anyhow::Result<()> {
     let position = window.outer_position()?;
     let work_right = area.position.x + area.size.width as i32;
     let work_bottom = area.position.y + area.size.height as i32;
-    let x = position.x.min(work_right - outer.width as i32).max(area.position.x);
-    let y = position.y.min(work_bottom - outer.height as i32).max(area.position.y);
+    let x = position
+        .x
+        .min(work_right - outer.width as i32)
+        .max(area.position.x);
+    let y = position
+        .y
+        .min(work_bottom - outer.height as i32)
+        .max(area.position.y);
     if x != position.x || y != position.y {
         window.set_position(tauri::PhysicalPosition::new(x, y))?;
     }
@@ -78,7 +84,11 @@ fn fit_window_to_monitor(window: &tauri::WebviewWindow) -> anyhow::Result<()> {
 
 fn resolve_web_dir(app: &tauri::App) -> anyhow::Result<PathBuf> {
     if let Ok(resources) = app.path().resource_dir() {
-        for candidate in [resources.join("web"), resources.join("dist"), resources.clone()] {
+        for candidate in [
+            resources.join("web"),
+            resources.join("dist"),
+            resources.clone(),
+        ] {
             if candidate.join("index.html").exists() {
                 return Ok(candidate);
             }

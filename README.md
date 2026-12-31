@@ -68,5 +68,10 @@ O cliente de tracking está em `sdk/python/stillk.py`.
 ## Testes
 
 ```bash
-cargo test -p stillk-engine
+cargo fmt --all -- --check
+cargo clippy -p stillk-engine -p stillk-server --all-targets
+cargo test -p stillk-engine -p stillk-server
+npm --prefix web run build
 ```
+
+O workflow de CI em `.github/workflows/ci.yml` executa esses passos em cada pull request.

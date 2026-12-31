@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -39,11 +39,14 @@ pub fn execute_pipeline_steps(root: &Path, steps: &[Value]) -> (bool, String) {
     let mut ok = true;
     for step in steps {
         let name = step.get("name").and_then(|v| v.as_str()).unwrap_or("step");
-        let kind = step.get("kind").and_then(|v| v.as_str()).unwrap_or("command");
+        let kind = step
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("command");
         log.push_str(&format!("== {name} ({kind})\n"));
         let result = match kind {
-            "train" | "command" => run_command_step(root, &step),
-            "profile" => run_profile_step(root, &step),
+            "train" | "command" => run_command_step(root, step),
+            "profile" => run_profile_step(root, step),
             _ => Err(EngineError::msg(format!("passo desconhecido: {kind}"))),
         };
         match result {
@@ -73,13 +76,25 @@ fn run_command_step(root: &Path, step: &Value) -> Result<String> {
         .ok_or_else(|| EngineError::msg("passo sem command"))?;
     let python = resolve_python(root);
     let output = if command.ends_with(".py") {
-        Command::new(&python).arg(command).current_dir(root).output()?
+        let script = resolve_under(root, command)?;
+        Command::new(&python)
+            .arg(script)
+            .current_dir(root)
+            .output()?
     } else {
         let mut parts = command.split_whitespace();
         let program = parts.next().unwrap_or("python");
         let args: Vec<_> = parts.collect();
         if program == "python" || program == "python3" {
-            Command::new(&python).args(args).current_dir(root).output()?
+            for arg in &args {
+                if arg.ends_with(".py") {
+                    resolve_under(root, arg)?;
+                }
+            }
+            Command::new(&python)
+                .args(args)
+                .current_dir(root)
+                .output()?
         } else {
             return Err(EngineError::msg(
                 "pipelines executam scripts Python do projeto",
@@ -191,11 +206,7 @@ fn numeric_column(table: &Table, name: &str) -> Vec<f64> {
 }
 
 pub fn export_model(root: &Path, artifact_path: &str, dest_rel: &str) -> Result<String> {
-    let source = if Path::new(artifact_path).is_absolute() {
-        PathBuf::from(artifact_path)
-    } else {
-        resolve_under(root, artifact_path)?
-    };
+    let source = resolve_under(root, artifact_path)?;
     let dest = resolve_under(root, dest_rel)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -243,4 +254,41 @@ fn parse_every_minutes(schedule: &str) -> Option<i64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn parses_pipeline_schedules() {
+        assert_eq!(parse_every_minutes("every 60m"), Some(60));
+        assert_eq!(parse_every_minutes("every 2h"), Some(120));
+        assert_eq!(parse_every_minutes("daily"), None);
+    }
+
+    #[test]
+    fn rejects_pipeline_scripts_outside_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("stillk-runtime-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let err = run_command_step(&dir, &json!({"command": "../outside.py"})).unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
+    }
+
+    #[test]
+    fn export_stays_inside_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("stillk-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("artifacts")).unwrap();
+        fs::write(dir.join("artifacts").join("model.json"), "{}").unwrap();
+        let exported = export_model(&dir, "artifacts/model.json", "artifacts/copy.json").unwrap();
+        assert_eq!(exported, "artifacts/copy.json");
+        assert!(dir.join("artifacts").join("copy.json").exists());
+        let err = export_model(&dir, "../secret.json", "artifacts/copy.json").unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
+    }
 }

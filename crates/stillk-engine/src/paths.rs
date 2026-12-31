@@ -61,7 +61,10 @@ pub fn display_path(path: &Path) -> String {
 
 pub fn same_path(left: &str, right: &str) -> bool {
     let normalize = |value: &str| {
-        let trimmed = value.trim().trim_start_matches("\\\\?\\").replace('\\', "/");
+        let trimmed = value
+            .trim()
+            .trim_start_matches("\\\\?\\")
+            .replace('\\', "/");
         let trimmed = trimmed.trim_end_matches('/').to_string();
         if cfg!(windows) {
             trimmed.to_ascii_lowercase()
@@ -82,4 +85,51 @@ pub fn rel_from_root(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("stillk-paths-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn rejects_parent_and_absolute_paths() {
+        assert!(normalize_rel("../secret").is_err());
+        assert!(normalize_rel("foo/../../etc").is_err());
+        if cfg!(windows) {
+            assert!(normalize_rel("C:/Windows").is_err());
+        }
+        // Leading slashes are stripped, so a rooted-looking path stays inside the workspace.
+        assert_eq!(
+            normalize_rel("/data/iris.csv").unwrap(),
+            PathBuf::from("data").join("iris.csv")
+        );
+    }
+
+    #[test]
+    fn keeps_nested_relative_paths() {
+        let clean = normalize_rel("data/iris.csv").unwrap();
+        assert_eq!(clean, PathBuf::from("data").join("iris.csv"));
+        assert!(normalize_rel("").unwrap().as_os_str().is_empty());
+        assert!(normalize_rel("./notes.md").unwrap().ends_with("notes.md"));
+    }
+
+    #[test]
+    fn resolve_under_stays_inside_root() {
+        let dir = temp_dir("resolve");
+        fs::write(dir.join("ok.txt"), "ok").unwrap();
+        let resolved = resolve_under(&dir, "ok.txt").unwrap();
+        assert!(resolved.ends_with("ok.txt"));
+        let err = resolve_under(&dir, "../outside.txt").unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
+    }
 }
