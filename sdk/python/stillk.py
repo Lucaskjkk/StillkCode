@@ -11,12 +11,13 @@ class Stillk:
     def __init__(self, base: str = "http://127.0.0.1:7420") -> None:
         self.base = base.rstrip("/")
 
-    def _post(self, path: str, payload: dict) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None):
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             self.base + path,
-            data=json.dumps(payload).encode("utf-8"),
+            data=data,
             headers={"Content-Type": "application/json"},
-            method="POST",
+            method=method,
         )
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
@@ -24,11 +25,23 @@ class Stillk:
         except urllib.error.HTTPError as err:
             body = err.read().decode("utf-8", errors="replace")
             try:
-                payload = json.loads(body)
-                message = payload.get("error") or body
+                parsed = json.loads(body)
+                message = parsed.get("error") or body
             except json.JSONDecodeError:
                 message = body or str(err)
             raise RuntimeError(message) from err
+
+    def _post(self, path: str, payload: dict) -> dict:
+        return self._request("POST", path, payload)
+
+    def experiments(self) -> list:
+        return self._request("GET", "/api/experiments")
+
+    def runs(self, experiment_id: str | None = None) -> list:
+        path = "/api/runs"
+        if experiment_id:
+            path = f"{path}?experiment_id={experiment_id}"
+        return self._request("GET", path)
 
     def experiment(self, name: str) -> dict:
         return self._post("/api/experiments", {"name": name})

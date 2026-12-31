@@ -33,7 +33,13 @@ pub async fn handle(socket: WebSocket, cwd: PathBuf) {
         CommandBuilder::new("bash")
     };
     cmd.cwd(&cwd);
-    if pair.slave.spawn_command(cmd).is_err() {
+    if let Err(err) = pair.slave.spawn_command(cmd) {
+        let (mut sender, _) = socket.split();
+        let _ = sender
+            .send(Message::Text(
+                format!("terminal indisponível: {err}").into(),
+            ))
+            .await;
         return;
     }
 

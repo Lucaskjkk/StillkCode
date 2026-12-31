@@ -103,10 +103,18 @@ pub fn run_cell(root: &Path, rel: &str, index: usize) -> Result<CellResult> {
         .collect::<Vec<_>>()
         .join("\n");
     let script = format!("{prelude}\n{}\n", cell.source);
+    let script_path = std::env::temp_dir().join(format!(
+        "stillk-notebook-{}-{}.py",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&script_path, script)?;
     let output = Command::new(python)
-        .args(["-c", &script])
+        .arg(&script_path)
         .current_dir(root)
-        .output()?;
+        .output();
+    let _ = std::fs::remove_file(&script_path);
+    let output = output?;
     let result = CellResult {
         index,
         stdout: String::from_utf8_lossy(&output.stdout).to_string(),
@@ -164,5 +172,24 @@ fn join_source_value(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(""),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn loads_the_sample_notebook() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier");
+        let notebook = load(&root, "notebooks/explore.ipynb").unwrap();
+        assert_eq!(notebook.cells.len(), 2);
+        assert_eq!(notebook.cells[0].cell_type, "markdown");
+        assert!(notebook.cells[1].source.contains("iris.csv"));
+        assert!(notebook.cells[1]
+            .outputs
+            .iter()
+            .any(|line| line.contains("150")));
     }
 }

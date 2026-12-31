@@ -226,7 +226,7 @@ pub fn due_pipelines(store: &Store) -> Result<Vec<String>> {
             continue;
         };
         let minutes = parse_every_minutes(schedule);
-        let Some(minutes) = minutes else {
+        let Some(minutes) = minutes.filter(|value| *value > 0) else {
             continue;
         };
         let runs = store.list_pipeline_runs(Some(&pipeline.id))?;
@@ -265,6 +265,8 @@ mod tests {
     fn parses_pipeline_schedules() {
         assert_eq!(parse_every_minutes("every 60m"), Some(60));
         assert_eq!(parse_every_minutes("every 2h"), Some(120));
+        assert_eq!(parse_every_minutes("every 0m"), Some(0));
+        assert_eq!(parse_every_minutes("every -5m"), Some(-5));
         assert_eq!(parse_every_minutes("daily"), None);
     }
 
@@ -290,5 +292,24 @@ mod tests {
         let err = export_model(&dir, "../secret.json", "artifacts/copy.json").unwrap_err();
         let _ = fs::remove_dir_all(&dir);
         assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
+    }
+
+    #[test]
+    fn predicts_with_the_sample_model() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples/iris-classifier/artifacts/model.json");
+        let model = load_linear_model(&path).unwrap();
+        let prediction = predict(
+            &model,
+            &json!({
+                "sepal_length": 5.1,
+                "sepal_width": 3.5,
+                "petal_length": 1.4,
+                "petal_width": 0.2
+            }),
+        )
+        .unwrap();
+        assert_eq!(prediction["label"], "setosa");
+        assert!(prediction["confidence"].as_f64().unwrap() > 0.5);
     }
 }

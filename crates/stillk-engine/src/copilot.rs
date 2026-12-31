@@ -466,3 +466,22 @@ pub fn project_brief(root: &Path) -> Result<Value> {
         "datasets": dataset::list_datasets(root).unwrap_or_default(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn analyzes_the_iris_sample() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier");
+        let report = analyze_project(&root).unwrap();
+        assert!(!report.summary.is_empty());
+        let brief = project_brief(&root).unwrap();
+        assert!(brief["datasets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item.as_str() == Some("data/iris.csv")));
+    }
+}

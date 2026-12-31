@@ -2,8 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use stillk_engine::dataset;
+use stillk_engine::files;
 use stillk_engine::git;
-use stillk_engine::paths::{display_path, resolve_under};
+use stillk_engine::paths::display_path;
 use stillk_engine::{EngineError, Result};
 
 use crate::providers::ChatTurn;
@@ -134,11 +135,7 @@ pub fn parse_file_edits(text: &str) -> Result<Vec<(String, String)>> {
 pub fn apply_file_edits(root: &Path, edits: &[(String, String)]) -> Result<Vec<String>> {
     let mut written = Vec::new();
     for (rel, content) in edits {
-        let path = resolve_under(root, rel)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&path, content)?;
+        files::write_text(root, rel, content)?;
         written.push(rel.replace('\\', "/"));
     }
     Ok(written)
@@ -247,5 +244,14 @@ mod tests {
             apply_file_edits(&dir, &[("../outside.txt".into(), "nope\n".into())]).unwrap_err();
         let _ = fs::remove_dir_all(&dir);
         assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
+    }
+
+    #[test]
+    fn rejects_git_metadata_writes() {
+        let dir = std::env::temp_dir().join(format!("stillk-agent-git-{}", std::process::id()));
+        let _ = fs::create_dir_all(dir.join(".git"));
+        let err = apply_file_edits(&dir, &[(".git/config".into(), "nope\n".into())]).unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("git"));
     }
 }

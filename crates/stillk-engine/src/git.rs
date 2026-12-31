@@ -85,7 +85,10 @@ pub fn status(root: &Path) -> GitStatus {
     }
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "main".into());
+        .ok()
+        .filter(|name| !name.is_empty())
+        .or_else(|| head_branch(root))
+        .unwrap_or_else(|| "HEAD".into());
     let porcelain = git(root, &["status", "--porcelain", "-uall"]).unwrap_or_default();
     let files = porcelain
         .lines()
@@ -332,5 +335,24 @@ mod tests {
     fn clean_path_keeps_rename_target() {
         assert_eq!(clean_path("old.txt -> new.txt"), "new.txt");
         assert_eq!(clean_path("\"quoted name.txt\""), "quoted name.txt");
+    }
+
+    #[test]
+    fn reports_the_checked_out_branch_before_the_first_commit() {
+        let dir = temp_dir("unborn");
+        git_ok(&dir, &["init", "-b", "research"]);
+        let current = status(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(current.available);
+        assert_eq!(current.branch, "research");
+    }
+
+    #[test]
+    fn rejects_an_empty_commit_message() {
+        let dir = temp_dir("empty-message");
+        git_ok(&dir, &["init", "-b", "main"]);
+        let err = commit(&dir, "   ").unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("vazia"));
     }
 }

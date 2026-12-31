@@ -1458,6 +1458,7 @@ async fn register_version(
     Json(body): Json<VersionBody>,
 ) -> ApiResult<Value> {
     let guard = state.inner.lock();
+    stillk_engine::paths::resolve_under(&guard.workspace, &body.artifact_path)?;
     Ok(Json(json!(guard.store.register_version(
         &id,
         body.run_id.as_deref(),
