@@ -990,6 +990,9 @@ impl Store {
     }
 
     pub fn set_stage(&self, model_id: &str, version: i64, stage: &str) -> Result<()> {
+        if !matches!(stage, "staging" | "production" | "archived") {
+            return Err(EngineError::msg("estágio inválido"));
+        }
         self.get_model(model_id)?;
         let changed = self.conn.execute(
             "UPDATE model_versions SET stage = ?1 WHERE model_id = ?2 AND version = ?3",
@@ -2083,12 +2086,25 @@ mod tests {
             .unwrap();
         let loaded = store.get_model(&model.id).unwrap();
         let history = store.model_history(&model.id).unwrap();
+        store
+            .set_stage(&model.id, version.version, "archived")
+            .unwrap();
+        store
+            .set_stage(&model.id, version.version, "staging")
+            .unwrap();
+        let invalid = store
+            .set_stage(&model.id, version.version, "shadow")
+            .unwrap_err();
+        let restored = store.get_model(&model.id).unwrap();
+        let missing = store.set_stage(&model.id, 99, "production").unwrap_err();
+        let missing_model = store.get_model("missing");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(loaded.versions[0].stage, "production");
         assert!(history.iter().any(|event| event.action == "stage"));
-        assert!(store.get_model("missing").is_err());
-        let missing = store.set_stage(&model.id, 99, "production").unwrap_err();
+        assert!(missing_model.is_err());
         assert!(missing.to_string().contains("versão"));
+        assert!(invalid.to_string().contains("estágio"));
+        assert_eq!(restored.versions[0].stage, "staging");
     }
 
     #[test]

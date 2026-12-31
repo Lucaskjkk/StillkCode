@@ -414,6 +414,7 @@ const ERRORS: Record<string, { en: string; pt: string }> = {
   "run não encontrado": { en: "run not found", pt: "run não encontrado" },
   "experimento não encontrado": { en: "experiment not found", pt: "experimento não encontrado" },
   "execução de pipeline não encontrada": { en: "pipeline run not found", pt: "execução de pipeline não encontrada" },
+  "estágio inválido": { en: "invalid stage", pt: "estágio inválido" },
   "modelo não encontrado": { en: "model not found", pt: "modelo não encontrado" },
   "pipeline não encontrado": { en: "pipeline not found", pt: "pipeline não encontrado" },
   "deploy não encontrado": { en: "deploy not found", pt: "deploy não encontrado" },
