@@ -90,9 +90,29 @@ impl From<EngineError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = StatusCode::BAD_REQUEST;
+        let status = api_status(&self.0);
         (status, Json(json!({ "error": self.0.to_string() }))).into_response()
     }
+}
+
+fn api_status(error: &EngineError) -> StatusCode {
+    if matches!(error, EngineError::Io(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        return StatusCode::NOT_FOUND;
+    }
+    if is_missing_resource(&error.to_string()) {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_REQUEST
+    }
+}
+
+fn is_missing_resource(message: &str) -> bool {
+    const MISSING: &[&str] = &[
+        "não encontrado",
+        "não encontrada",
+        "célula inexistente",
+    ];
+    MISSING.iter().any(|needle| message.contains(needle))
 }
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -2094,4 +2114,47 @@ async fn train_sample(State(state): State<AppState>) -> ApiResult<Value> {
 async fn terminal_ws(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     let cwd = state.inner.lock().workspace.clone();
     ws.on_upgrade(move |socket| terminal::handle(socket, cwd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_resources_map_to_not_found() {
+        assert_eq!(
+            api_status(&EngineError::msg("run não encontrado")),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("arquivo não encontrado")),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("célula inexistente")),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("agente não encontrado")),
+            StatusCode::NOT_FOUND
+        );
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        assert_eq!(api_status(&EngineError::from(missing)), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn other_api_errors_stay_bad_request() {
+        assert_eq!(
+            api_status(&EngineError::msg("caminho fora do workspace")),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("mensagem vazia")),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("já existe")),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }
