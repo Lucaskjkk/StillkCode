@@ -30,6 +30,7 @@ import {
 import { api, type FileNode } from "./api";
 import { isConnectProvider, isDefaultChatTitle, translateError, useI18n } from "./i18n";
 import { ProviderLogo, RepoLogo } from "./logos";
+import { providerReady, type ProviderItem } from "./providers";
 
 const Editor = lazy(() => import("./MonacoEditor"));
 const TerminalPane = lazy(() => import("./TerminalPane"));
@@ -37,20 +38,10 @@ const DatasetView = lazy(() => import("./WorkspaceViews").then((mod) => ({ defau
 const ExperimentView = lazy(() => import("./WorkspaceViews").then((mod) => ({ default: mod.ExperimentView })));
 const RegistryView = lazy(() => import("./WorkspaceViews").then((mod) => ({ default: mod.RegistryView })));
 const PipelineView = lazy(() => import("./WorkspaceViews").then((mod) => ({ default: mod.PipelineView })));
+const SettingsView = lazy(() => import("./SettingsView"));
+const ActivityView = lazy(() => import("./ActivityView"));
 
 type View = "chat" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
-type RepoActivity = {
-  id: string;
-  title: string;
-  number: number;
-  state: string;
-  url: string;
-  repo: string;
-  host: string;
-  kind: string;
-  author: string;
-  updated_at: string;
-};
 type ProviderUsage = { id: string; kind: string; name: string; tokens: number; percent: number };
 type Mode = "project" | "training" | "dataset";
 type PanelTab = "code" | "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
@@ -68,17 +59,6 @@ type AgentRun = {
   files: string[];
   error: string;
 };
-type ProviderItem = {
-  id: string;
-  kind: string;
-  name: string;
-  base_url: string;
-  model: string;
-  protocol: string;
-  has_key: boolean;
-  active: boolean;
-  enabled: boolean;
-};
 type RepoHost = { id: string; kind: string; name: string; base_url: string; account: string; has_token: boolean };
 type RemoteRepo = { name: string; full_name: string; clone_url: string; private: boolean };
 
@@ -90,13 +70,6 @@ function samePath(left?: string | null, right?: string | null) {
     .replace(/\/+$/, "")
     .toLowerCase();
   return Boolean(left && right) && normalize(left) === normalize(right);
-}
-
-function providerReady(item: ProviderItem) {
-  if (!item.enabled) return false;
-  if (item.has_key || item.kind === "ollama") return true;
-  const url = item.base_url.toLowerCase();
-  return url.includes("127.0.0.1") || url.includes("localhost");
 }
 
 function connectedProvidersOf(providers: ProviderItem[]) {
@@ -871,18 +844,20 @@ export default function App() {
           {view === "experiments" ? <Suspense fallback={<section className="page" />}><ExperimentView key={workspace} onError={setError} /></Suspense> : null}
           {view === "registry" ? <Suspense fallback={<section className="page" />}><RegistryView key={workspace} onError={setError} /></Suspense> : null}
           {view === "pipelines" ? <Suspense fallback={<section className="page" />}><PipelineView key={workspace} onError={setError} /></Suspense> : null}
-          {view === "pulls" ? <ActivityView kind="pulls" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
-          {view === "issues" ? <ActivityView kind="issues" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /> : null}
+          {view === "pulls" ? <Suspense fallback={<section className="page" />}><ActivityView kind="pulls" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /></Suspense> : null}
+          {view === "issues" ? <Suspense fallback={<section className="page" />}><ActivityView kind="issues" refreshKey={activityTick} onConfigure={() => setRepoPopup(true)} onError={setError} /></Suspense> : null}
           {view === "providers" ? (
-            <ProviderView
-              providers={providers}
-              onError={setError}
-              onSaved={async (name) => {
-                await refreshProviders();
-                setModel(name);
-              }}
-              onChanged={refreshProviders}
-            />
+            <Suspense fallback={<section className="providers-shell" />}>
+              <SettingsView
+                providers={providers}
+                onError={setError}
+                onSaved={async (name) => {
+                  await refreshProviders();
+                  setModel(name);
+                }}
+                onChanged={refreshProviders}
+              />
+            </Suspense>
           ) : null}
         </div>
         {terminal ? <Suspense fallback={<div className="terminal-drawer"><div className="termhost" /></div>}><TerminalPane /></Suspense> : null}
@@ -1532,267 +1507,6 @@ function TreeView({ node, openPath, onOpen }: { node: FileNode; openPath: string
   }
 
   return <div className="tree">{node.children.map((child) => renderNode(child, 0))}</div>;
-}
-
-function ProviderView({
-  providers,
-  onError,
-  onSaved,
-  onChanged,
-}: {
-  providers: ProviderItem[];
-  onError: (value: string) => void;
-  onSaved: (name: string) => Promise<void>;
-  onChanged: () => Promise<void>;
-}) {
-  const { t, locale, setLocale } = useI18n();
-  const [catalog, setCatalog] = useState<{ kind: string; name: string; base_url: string; protocol: string; model: string }[]>([]);
-  const [kind, setKind] = useState("openai");
-  const [name, setName] = useState("OpenAI");
-  const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
-  const [apiKey, setApiKey] = useState("");
-  const [modelName, setModelName] = useState("gpt-4.1-mini");
-  const [protocol, setProtocol] = useState("openai");
-  const [checked, setChecked] = useState("");
-  const [status, setStatus] = useState("");
-
-  useEffect(() => {
-    api<typeof catalog>("/api/providers/catalog")
-      .then(setCatalog)
-      .catch((err: Error) => onError(err.message));
-  }, [onError]);
-
-  function applyKind(next: string) {
-    const item = catalog.find((entry) => entry.kind === next);
-    const saved = providers.find((entry) => entry.kind === next);
-    setKind(next);
-    setStatus("");
-    if (saved) {
-      setName(saved.name);
-      setBaseUrl(saved.base_url);
-      setModelName(saved.model);
-      setProtocol(saved.protocol);
-      return;
-    }
-    if (!item) return;
-    setName(item.kind === "custom" ? t("customProvider") : item.name);
-    setBaseUrl(item.base_url);
-    setModelName(item.model);
-    setProtocol(item.protocol);
-  }
-
-  async function save() {
-    try {
-      const saved = await api<ProviderItem>("/api/providers", {
-        method: "POST",
-        body: JSON.stringify({
-          kind,
-          name,
-          base_url: baseUrl,
-          api_key: apiKey,
-          model: modelName,
-          protocol,
-        }),
-      });
-      setApiKey("");
-      await onSaved(saved.name);
-      const checked = await api<{ status: string }>(`/api/providers/${saved.id}/check`, { method: "POST" });
-      setStatus(translateError(checked.status, locale));
-      setChecked(t("justNow"));
-    } catch (err) {
-      onError((err as Error).message);
-      await onChanged();
-    }
-  }
-
-  async function activate(id: string, providerName: string) {
-    try {
-      await api(`/api/providers/${id}/activate`, { method: "POST" });
-      await onSaved(providerName);
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  async function remove(id: string) {
-    try {
-      await api(`/api/providers/${id}/delete`, { method: "POST" });
-      await onChanged();
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  const selected = providers.find((item) => item.kind === kind);
-  const rows = catalog.length ? catalog : [{ kind: "openai", name: "OpenAI", base_url: "", protocol: "openai", model: "" }];
-
-  async function toggle(provider: ProviderItem | undefined, enabled: boolean) {
-    if (!provider) return;
-    try {
-      await api(`/api/providers/${provider.id}/enabled`, { method: "POST", body: JSON.stringify({ enabled }) });
-      await onChanged();
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  async function checkSelected() {
-    if (!selected) {
-      setStatus(t("checkProviderFirst"));
-      return;
-    }
-    try {
-      const result = await api<{ status: string }>(`/api/providers/${selected.id}/check`, { method: "POST" });
-      setStatus(translateError(result.status, locale));
-      setChecked(t("justNow"));
-    } catch (err) {
-      setStatus(translateError((err as Error).message, locale));
-      setChecked(t("justNow"));
-    }
-  }
-
-  return (
-    <section className="providers-shell">
-      <div className="language-settings">
-        <strong>{t("language")}</strong>
-        <div className="language-options">
-          <button className={`chip ${locale === "en" ? "on" : ""}`} onClick={() => setLocale("en")}>{t("english")}</button>
-          <button className={`chip ${locale === "pt" ? "on" : ""}`} onClick={() => setLocale("pt")}>{t("portuguese")}</button>
-        </div>
-      </div>
-      <div className="providers-head">
-        <div className="providers-title">
-          <h2>{t("settings")}</h2>
-          <button className="icon-btn" title={t("addProvider")} onClick={() => applyKind("custom")}><Plus size={15} /></button>
-        </div>
-        <button className="ghost" onClick={checkSelected}>{checked || t("notChecked")}</button>
-      </div>
-      <div className="providers-layout">
-        <div className="providers-list">
-          {rows.map((item) => {
-            const saved = providers.find((entry) => entry.kind === item.kind);
-            const connected = Boolean(saved && providerReady(saved));
-            return (
-              <button key={item.kind} className={`provider-item ${kind === item.kind ? "on" : ""}`} onClick={() => applyKind(item.kind)}>
-                <ProviderLogo kind={item.kind} />
-                <span className="provider-copy">
-                  <strong>{saved?.name || (item.kind === "custom" ? t("customProvider") : item.name)}</strong>
-                  <small className={connected ? "ok" : ""}>
-                    {saved ? (saved.enabled ? (connected ? t("connected") : t("noKey")) : t("disabled")) : t("notConnected")}
-                    {saved ? ` · ${saved.model}` : ""}
-                  </small>
-                </span>
-                <span
-                  className={`switch ${saved?.enabled ? "on" : ""}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    toggle(saved, !saved?.enabled);
-                  }}
-                />
-              </button>
-            );
-          })}
-          <button className="provider-add" onClick={() => applyKind("custom")}>+ {t("addProvider")}</button>
-        </div>
-        <div className="provider-detail">
-          <div className="provider-detail-title">
-            <ProviderLogo kind={kind} />
-            <h3>{name}</h3>
-          </div>
-          <div className="detail-block">
-            <strong>{t("status")}</strong>
-            <p className={selected ? "ok" : ""}>{status || (selected ? t("statusConnected") : t("statusMissing"))}</p>
-          </div>
-          <label>{t("displayName")}<input value={name} onChange={(event) => setName(event.target.value)} /></label>
-          <label>{t("baseUrl")}<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://opencode.ai/inference/custom/id" /></label>
-          <label>{t("model")}<input value={modelName} onChange={(event) => setModelName(event.target.value)} /></label>
-          <label>{t("protocol")}
-            <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
-              <option value="openai">{t("openaiCompatible")}</option>
-              <option value="anthropic">Anthropic</option>
-            </select>
-          </label>
-          <div className="detail-block">
-            <strong>{t("account")}</strong>
-            <p>{t("keyHint")}</p>
-            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={selected?.has_key ? t("savedKey") : t("pasteKey")} />
-          </div>
-          <div className="row">
-            <button className="solid" onClick={save}>{t("connect")}</button>
-            {selected ? <button className="ghost" onClick={() => activate(selected.id, selected.name)}>{selected.active ? t("active") : t("useInChat")}</button> : null}
-            {selected ? <button className="ghost" onClick={() => remove(selected.id)}>{t("remove")}</button> : null}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function ActivityView({
-  kind,
-  refreshKey,
-  onConfigure,
-  onError,
-}: {
-  kind: "pulls" | "issues";
-  refreshKey: number;
-  onConfigure: () => void;
-  onError: (value: string) => void;
-}) {
-  const { t, locale } = useI18n();
-  const [configured, setConfigured] = useState(true);
-  const [items, setItems] = useState<RepoActivity[]>([]);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [busy, setBusy] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    setBusy(true);
-    api<{ configured: boolean; items: RepoActivity[]; errors?: string[] }>(kind === "pulls" ? "/api/repos/pulls" : "/api/repos/issues")
-      .then((data) => {
-        if (!active) return;
-        setConfigured(data.configured);
-        setItems(data.items || []);
-        setErrors(data.errors || []);
-      })
-      .catch((err: Error) => onError(err.message))
-      .finally(() => {
-        if (active) setBusy(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [kind, onError, refreshKey]);
-
-  return (
-    <div className="page activity-page">
-      <div className="activity-head">
-        <h2>{kind === "pulls" ? t("pullRequests") : t("issues")}</h2>
-      </div>
-      {busy ? <p className="muted">{t("loading")}</p> : null}
-      {!busy && !configured ? (
-        <div className="activity-empty">
-          <p>{t("noEnvironment", { kind: kind === "pulls" ? t("thePullRequests") : t("theIssues") })}</p>
-          <button className="chip" onClick={onConfigure}>{t("configureEnvironment")}</button>
-        </div>
-      ) : null}
-      {!busy && configured && items.length === 0 ? (
-        <p className="muted">{kind === "pulls" ? t("noPullsFound") : t("noIssuesFound")}</p>
-      ) : null}
-      {errors.map((item) => <p key={item} className="muted">{translateError(item, locale)}</p>)}
-      <div className="activity-list">
-        {items.map((item) => (
-          <a key={item.id} className="activity-row" href={item.url} target="_blank" rel="noreferrer">
-            <RepoLogo kind={item.kind || "github"} />
-            <span>
-              <strong>{item.title}</strong>
-              <small>{item.repo || item.host} · #{item.number} · {item.state}{item.author ? ` · ${item.author}` : ""}</small>
-            </span>
-          </a>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function OpenActions({ onFile, onFolder, onRepo }: { onFile: () => void; onFolder: () => void; onRepo: () => void }) {
