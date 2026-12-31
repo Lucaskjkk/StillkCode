@@ -115,10 +115,18 @@ mod tests {
             normalize_rel("/data/iris.csv").unwrap(),
             PathBuf::from("data").join("iris.csv")
         );
-        assert_eq!(
-            normalize_rel("\\data\\iris.csv").unwrap(),
-            PathBuf::from("data").join("iris.csv")
-        );
+        if cfg!(windows) {
+            assert_eq!(
+                normalize_rel("\\data\\iris.csv").unwrap(),
+                PathBuf::from("data").join("iris.csv")
+            );
+        } else {
+            // On Unix a backslash is a filename character, not a separator.
+            assert_eq!(
+                normalize_rel("\\data\\iris.csv").unwrap(),
+                PathBuf::from("data\\iris.csv")
+            );
+        }
         assert!(normalize_rel("/../secret").is_err());
         assert!(normalize_rel("//etc/passwd").is_ok());
         assert_eq!(
