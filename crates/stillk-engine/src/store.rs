@@ -716,10 +716,13 @@ impl Store {
     }
 
     pub fn finish_run(&self, run_id: &str, status: &str, notes: Option<&str>) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE runs SET status = ?1, finished_at = ?2, notes = ?3 WHERE id = ?4",
             params![status, now(), notes, run_id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("run não encontrado"));
+        }
         Ok(())
     }
 
@@ -951,10 +954,14 @@ impl Store {
     }
 
     pub fn set_stage(&self, model_id: &str, version: i64, stage: &str) -> Result<()> {
-        self.conn.execute(
+        self.get_model(model_id)?;
+        let changed = self.conn.execute(
             "UPDATE model_versions SET stage = ?1 WHERE model_id = ?2 AND version = ?3",
             params![stage, model_id, version],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("versão não encontrada"));
+        }
         self.add_model_event(
             model_id,
             Some(version),
@@ -1954,6 +1961,7 @@ mod tests {
         let listed = store.list_runs(Some(&experiment.id)).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].status, "completed");
+        assert!(store.finish_run("missing", "completed", None).is_err());
 
         store
             .save_provider(
@@ -2026,6 +2034,8 @@ mod tests {
         assert_eq!(loaded.versions[0].stage, "production");
         assert!(history.iter().any(|event| event.action == "stage"));
         assert!(store.get_model("missing").is_err());
+        let missing = store.set_stage(&model.id, 99, "production").unwrap_err();
+        assert!(missing.to_string().contains("versão"));
     }
 
     #[test]
