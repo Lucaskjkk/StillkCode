@@ -234,14 +234,39 @@ pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     }
     let bytes = fs::read(path)?;
     if bytes.contains(&0) {
-        return Err(EngineError::msg("arquivo binário não pode ser aberto no editor"));
+        return Err(EngineError::msg(
+            "arquivo binário não pode ser aberto no editor",
+        ));
     }
     String::from_utf8(bytes)
         .map_err(|_| EngineError::msg("arquivo binário não pode ser aberto no editor"))
 }
 
-pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
+fn require_workspace_entry(root: &Path, rel: &str) -> Result<std::path::PathBuf> {
+    if rel.trim().is_empty() {
+        return Err(EngineError::msg("informe o caminho do arquivo"));
+    }
     let path = resolve_under(root, rel)?;
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if path == root_canon || path == root {
+        return Err(EngineError::msg(
+            "não é possível alterar a pasta do projeto",
+        ));
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+        || path.starts_with(root_canon.join(".git"))
+        || path.starts_with(root.join(".git"))
+    {
+        return Err(EngineError::msg("não é possível alterar o repositório git"));
+    }
+    Ok(path)
+}
+
+pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
+    let path = require_workspace_entry(root, rel)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -250,7 +275,7 @@ pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
 }
 
 pub fn create_entry(root: &Path, rel: &str, kind: &str) -> Result<()> {
-    let path = resolve_under(root, rel)?;
+    let path = require_workspace_entry(root, rel)?;
     if path.exists() {
         return Err(EngineError::msg("já existe"));
     }
@@ -266,7 +291,7 @@ pub fn create_entry(root: &Path, rel: &str, kind: &str) -> Result<()> {
 }
 
 pub fn delete_entry(root: &Path, rel: &str) -> Result<()> {
-    let path = resolve_under(root, rel)?;
+    let path = require_workspace_entry(root, rel)?;
     if path.is_dir() {
         fs::remove_dir_all(path)?;
     } else if path.is_file() {
@@ -285,7 +310,10 @@ pub fn list_by_ext(root: &Path, exts: &[&str]) -> Result<Vec<String>> {
             continue;
         }
         let rel = rel_from_root(&root_canon, entry.path());
-        if rel.split('/').any(|part| SKIP.contains(&part) || part.starts_with('.')) {
+        if rel
+            .split('/')
+            .any(|part| SKIP.contains(&part) || part.starts_with('.'))
+        {
             continue;
         }
         let ext = entry
@@ -308,7 +336,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("stillk-files-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("stillk-files-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -364,5 +393,35 @@ mod tests {
         assert!(file.binary);
         assert!(!file.truncated);
         assert!(file.content.is_empty());
+    }
+
+    #[test]
+    fn refuses_to_delete_the_workspace_root() {
+        let dir = temp_dir("keep-root");
+        fs::write(dir.join("keep.txt"), "ok").unwrap();
+        let err = delete_entry(&dir, "").unwrap_err();
+        assert!(dir.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("caminho") || err.to_string().contains("pasta"));
+    }
+
+    #[test]
+    fn refuses_to_delete_git_metadata() {
+        let dir = temp_dir("keep-git");
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let err = delete_entry(&dir, ".git").unwrap_err();
+        assert!(dir.join(".git").join("HEAD").exists());
+        let _ = fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains("git"));
+    }
+
+    #[test]
+    fn deletes_a_file_inside_the_workspace() {
+        let dir = temp_dir("delete-file");
+        fs::write(dir.join("gone.txt"), "bye").unwrap();
+        delete_entry(&dir, "gone.txt").unwrap();
+        assert!(!dir.join("gone.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
