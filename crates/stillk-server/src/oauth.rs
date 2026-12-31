@@ -108,13 +108,11 @@ pub async fn github_begin(
     let (session, app, connected, oauth_base) = prepared;
     match app {
         None => Html(github_manifest_page(&oauth_base, &session.state)).into_response(),
-        Some(app) if !connected => {
-            Redirect::temporary(&format!(
-                "https://github.com/apps/{}/installations/new",
-                app.slug
-            ))
-            .into_response()
-        }
+        Some(app) if !connected => Redirect::temporary(&format!(
+            "https://github.com/apps/{}/installations/new",
+            app.slug
+        ))
+        .into_response(),
         Some(app) => Redirect::temporary(&github_authorize_url(
             &app,
             &oauth_base,
@@ -178,10 +176,17 @@ pub async fn github_callback(
         return html_page(error, false);
     }
     let Some(code) = query.get("code").cloned() else {
-        if query.get("installation_id").is_some() {
-            if let Some(session) = pending_github_session_data(&state, query.get("state").map(String::as_str))
+        if query.contains_key("installation_id") {
+            if let Some(session) =
+                pending_github_session_data(&state, query.get("state").map(String::as_str))
             {
-                let app = state.inner.lock().store.repo_oauth_app("github").ok().flatten();
+                let app = state
+                    .inner
+                    .lock()
+                    .store
+                    .repo_oauth_app("github")
+                    .ok()
+                    .flatten();
                 let oauth_base = state.inner.lock().oauth_base.clone();
                 if let Some(app) = app {
                     return Redirect::temporary(&github_authorize_url(
@@ -196,7 +201,8 @@ pub async fn github_callback(
         }
         return html_page("GitHub did not return an authorization code.", false);
     };
-    let Some(session) = pending_github_session_data(&state, query.get("state").map(String::as_str)) else {
+    let Some(session) = pending_github_session_data(&state, query.get("state").map(String::as_str))
+    else {
         return html_page("Authorization session missing.", false);
     };
     let app = {
@@ -204,7 +210,11 @@ pub async fn github_callback(
         guard.store.repo_oauth_app("github").ok().flatten()
     };
     let Some(app) = app else {
-        fail_session(&state, &session.id, "aplicativo GitHub ainda não foi criado");
+        fail_session(
+            &state,
+            &session.id,
+            "aplicativo GitHub ainda não foi criado",
+        );
         return html_page("GitHub app is not registered yet.", false);
     };
     let oauth_base = if app.callback_base.is_empty() {
@@ -218,7 +228,10 @@ pub async fn github_callback(
         .map(|_| session.code_verifier.as_str());
     match exchange_github_code(&app, &oauth_base, &code, verifier).await {
         Ok(tokens) => match finish_github(&state, &session, &tokens).await {
-            Ok(()) => html_page("GitHub authorization complete. You can return to StillkCode.", true),
+            Ok(()) => html_page(
+                "GitHub authorization complete. You can return to StillkCode.",
+                true,
+            ),
             Err(err) => {
                 fail_session(&state, &session.id, &err.to_string());
                 html_page(&err.to_string(), false)
@@ -318,10 +331,9 @@ fn credential_token(kind: &str, base_url: &str) -> Result<String> {
         .spawn()
         .map_err(|_| EngineError::msg("não foi possível iniciar a autorização no navegador"))?;
     {
-        let stdin = child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| EngineError::msg("não foi possível iniciar a autorização no navegador"))?;
+        let stdin = child.stdin.as_mut().ok_or_else(|| {
+            EngineError::msg("não foi possível iniciar a autorização no navegador")
+        })?;
         let mut payload = format!("protocol=https\nhost={host}\n");
         if !path.is_empty() {
             payload.push_str(&format!("path={path}\n"));
@@ -480,7 +492,9 @@ async fn convert_manifest(code: &str, oauth_base: &str) -> Result<RepoOAuthApp> 
     let status = response.status();
     let body: Value = response.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        return Err(EngineError::msg("não foi possível registrar o aplicativo GitHub"));
+        return Err(EngineError::msg(
+            "não foi possível registrar o aplicativo GitHub",
+        ));
     }
     Ok(RepoOAuthApp {
         kind: "github".into(),
@@ -599,7 +613,12 @@ fn github_manifest_page(oauth_base: &str, state: &str) -> String {
     )
 }
 
-fn github_authorize_url(app: &RepoOAuthApp, oauth_base: &str, state: &str, verifier: &str) -> String {
+fn github_authorize_url(
+    app: &RepoOAuthApp,
+    oauth_base: &str,
+    state: &str,
+    verifier: &str,
+) -> String {
     let redirect = format!("{oauth_base}/oauth/github/callback");
     format!(
         "https://github.com/login/oauth/authorize?client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256&scope=offline_access",
@@ -708,8 +727,16 @@ fn b64url(bytes: &[u8]) -> String {
     let mut index = 0;
     while index < bytes.len() {
         let b0 = bytes[index];
-        let b1 = if index + 1 < bytes.len() { bytes[index + 1] } else { 0 };
-        let b2 = if index + 2 < bytes.len() { bytes[index + 2] } else { 0 };
+        let b1 = if index + 1 < bytes.len() {
+            bytes[index + 1]
+        } else {
+            0
+        };
+        let b2 = if index + 2 < bytes.len() {
+            bytes[index + 2]
+        } else {
+            0
+        };
         out.push(TABLE[(b0 >> 2) as usize] as char);
         out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
         if index + 1 < bytes.len() {
@@ -770,5 +797,18 @@ mod tests {
         assert!(!challenge.contains('+'));
         assert!(!challenge.contains('/'));
         assert!(!challenge.contains('='));
+    }
+
+    #[test]
+    fn browser_urls_must_be_https_or_local() {
+        assert!(allowed_browser_url(
+            "https://github.com/login/oauth/authorize"
+        ));
+        assert!(allowed_browser_url(
+            "http://127.0.0.1:7430/oauth/github/begin"
+        ));
+        assert!(!allowed_browser_url("http://example.com"));
+        assert!(!allowed_browser_url("https://github.com/login oauth"));
+        assert!(!allowed_browser_url("file:///etc/passwd"));
     }
 }
