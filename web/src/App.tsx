@@ -2247,12 +2247,21 @@ function TerminalPane({ embedded = false }: { embedded?: boolean }) {
     fit.fit();
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     const socket = new WebSocket(`${protocol}://${location.host}/api/terminal`);
+    const sendSize = () => {
+      fit.fit();
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      }
+    };
+    socket.onopen = () => sendSize();
     socket.onmessage = (event) => term.write(String(event.data));
     term.onData((data) => { if (socket.readyState === WebSocket.OPEN) socket.send(data); });
-    const onResize = () => fit.fit();
-    window.addEventListener("resize", onResize);
+    const observer = new ResizeObserver(() => sendSize());
+    observer.observe(host.current);
+    window.addEventListener("resize", sendSize);
     return () => {
-      window.removeEventListener("resize", onResize);
+      observer.disconnect();
+      window.removeEventListener("resize", sendSize);
       socket.close();
       term.dispose();
     };

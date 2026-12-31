@@ -5,7 +5,36 @@ use std::thread;
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use serde::Deserialize;
 use tokio::sync::mpsc;
+
+const MIN_DIM: u16 = 2;
+const MAX_DIM: u16 = 500;
+
+#[derive(Debug, Deserialize)]
+struct ResizeMessage {
+    #[serde(rename = "type")]
+    kind: String,
+    cols: u16,
+    rows: u16,
+}
+
+pub fn parse_resize(text: &str) -> Option<PtySize> {
+    let parsed: ResizeMessage = serde_json::from_str(text).ok()?;
+    if parsed.kind != "resize" {
+        return None;
+    }
+    if parsed.cols < MIN_DIM || parsed.rows < MIN_DIM || parsed.cols > MAX_DIM || parsed.rows > MAX_DIM
+    {
+        return None;
+    }
+    Some(PtySize {
+        rows: parsed.rows,
+        cols: parsed.cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+}
 
 pub async fn handle(socket: WebSocket, cwd: PathBuf) {
     let pty_system = native_pty_system();
@@ -81,6 +110,10 @@ pub async fn handle(socket: WebSocket, cwd: PathBuf) {
     while let Some(Ok(message)) = receiver.next().await {
         match message {
             Message::Text(text) => {
+                if let Some(size) = parse_resize(&text) {
+                    let _ = pair.master.resize(size);
+                    continue;
+                }
                 if writer.write_all(text.as_bytes()).is_err() {
                     break;
                 }
@@ -97,4 +130,24 @@ pub async fn handle(socket: WebSocket, cwd: PathBuf) {
         }
     }
     send_task.abort();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_resize_messages() {
+        let size = parse_resize(r#"{"type":"resize","cols":120,"rows":32}"#).unwrap();
+        assert_eq!(size.cols, 120);
+        assert_eq!(size.rows, 32);
+    }
+
+    #[test]
+    fn ignores_plain_input_and_invalid_sizes() {
+        assert!(parse_resize("ls").is_none());
+        assert!(parse_resize(r#"{"type":"resize","cols":1,"rows":32}"#).is_none());
+        assert!(parse_resize(r#"{"type":"input","cols":80,"rows":24}"#).is_none());
+        assert!(parse_resize(r#"{"cols":80,"rows":24}"#).is_none());
+    }
 }
