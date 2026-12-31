@@ -107,11 +107,7 @@ fn api_status(error: &EngineError) -> StatusCode {
 }
 
 fn is_missing_resource(message: &str) -> bool {
-    const MISSING: &[&str] = &[
-        "não encontrado",
-        "não encontrada",
-        "célula inexistente",
-    ];
+    const MISSING: &[&str] = &["não encontrado", "não encontrada", "célula inexistente"];
     MISSING.iter().any(|needle| message.contains(needle))
 }
 
@@ -2139,7 +2135,10 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
-        assert_eq!(api_status(&EngineError::from(missing)), StatusCode::NOT_FOUND);
+        assert_eq!(
+            api_status(&EngineError::from(missing)),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[test]

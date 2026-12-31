@@ -24,7 +24,10 @@ pub fn parse_resize(text: &str) -> Option<PtySize> {
     if parsed.kind != "resize" {
         return None;
     }
-    if parsed.cols < MIN_DIM || parsed.rows < MIN_DIM || parsed.cols > MAX_DIM || parsed.rows > MAX_DIM
+    if parsed.cols < MIN_DIM
+        || parsed.rows < MIN_DIM
+        || parsed.cols > MAX_DIM
+        || parsed.rows > MAX_DIM
     {
         return None;
     }

@@ -193,8 +193,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::create_dir_all(dir.join("notebooks")).unwrap();
         let root = sample_root();
-        std::fs::copy(root.join("data").join("iris.csv"), dir.join("data").join("iris.csv"))
-            .unwrap();
+        std::fs::copy(
+            root.join("data").join("iris.csv"),
+            dir.join("data").join("iris.csv"),
+        )
+        .unwrap();
         std::fs::copy(
             root.join("notebooks").join("explore.ipynb"),
             dir.join("notebooks").join("explore.ipynb"),

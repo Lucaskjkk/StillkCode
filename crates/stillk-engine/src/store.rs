@@ -1993,9 +1993,17 @@ mod tests {
     fn persists_chat_messages_and_model() {
         let (dir, store) = temp_store("chat");
         let chat = store
-            .create_chat("New chat", "project", "lab", Some("C:/work/iris"), Some("main"))
+            .create_chat(
+                "New chat",
+                "project",
+                "lab",
+                Some("C:/work/iris"),
+                Some("main"),
+            )
             .unwrap();
-        store.add_message(&chat.id, "user", "qual o baseline?").unwrap();
+        store
+            .add_message(&chat.id, "user", "qual o baseline?")
+            .unwrap();
         store
             .add_message(&chat.id, "assistant", "logreg com lr 0.1")
             .unwrap();
@@ -2027,7 +2035,9 @@ mod tests {
                 Some("initial"),
             )
             .unwrap();
-        store.set_stage(&model.id, version.version, "production").unwrap();
+        store
+            .set_stage(&model.id, version.version, "production")
+            .unwrap();
         let loaded = store.get_model(&model.id).unwrap();
         let history = store.model_history(&model.id).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
