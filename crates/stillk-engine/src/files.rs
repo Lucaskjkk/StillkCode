@@ -417,6 +417,13 @@ mod tests {
     }
 
     #[test]
+    fn maps_known_languages() {
+        assert_eq!(language_for("train.py").as_deref(), Some("python"));
+        assert_eq!(language_for("notes.MD").as_deref(), Some("markdown"));
+        assert_eq!(language_for("model.bin"), None);
+    }
+
+    #[test]
     fn deletes_a_file_inside_the_workspace() {
         let dir = temp_dir("delete-file");
         fs::write(dir.join("gone.txt"), "bye").unwrap();

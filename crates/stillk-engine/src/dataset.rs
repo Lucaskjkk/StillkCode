@@ -668,4 +668,22 @@ mod tests {
         let hits = outlier_table(&table, Some("x"));
         assert!(!hits.is_empty());
     }
+
+    fn sample_root() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier")
+    }
+
+    #[test]
+    fn loads_iris_csv_json_and_parquet() {
+        let root = sample_root();
+        let csv = preview(&root, "data/iris.csv").unwrap();
+        let json = preview(&root, "data/iris.json").unwrap();
+        let parquet = preview(&root, "data/iris.parquet").unwrap();
+        assert!(csv.columns.contains(&"species".into()));
+        assert_eq!(csv.rows.len(), 150);
+        assert_eq!(json.rows.len(), 4);
+        assert!(json.columns.contains(&"species".into()));
+        assert_eq!(parquet.columns, csv.columns);
+        assert_eq!(parquet.rows.len(), csv.rows.len());
+    }
 }
