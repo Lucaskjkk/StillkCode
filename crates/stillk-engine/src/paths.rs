@@ -106,9 +106,12 @@ mod tests {
         assert!(normalize_rel("foo/../../etc").is_err());
         if cfg!(windows) {
             assert!(normalize_rel("C:/Windows").is_err());
-        } else {
-            assert!(normalize_rel("/etc/passwd").is_err());
         }
+        // Leading slashes are stripped, so a rooted-looking path stays inside the workspace.
+        assert_eq!(
+            normalize_rel("/data/iris.csv").unwrap(),
+            PathBuf::from("data").join("iris.csv")
+        );
     }
 
     #[test]
