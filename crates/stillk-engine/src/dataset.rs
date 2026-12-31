@@ -97,6 +97,9 @@ pub fn list_datasets(root: &Path) -> Result<Vec<String>> {
 
 pub fn load_file(root: &Path, rel: &str, limit: usize) -> Result<Table> {
     let path = resolve_under(root, rel)?;
+    if !path.is_file() {
+        return Err(EngineError::msg("arquivo não encontrado"));
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
