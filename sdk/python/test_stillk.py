@@ -1,0 +1,119 @@
+"""Unit tests for the StillkCode Python tracking client."""
+
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from stillk import Stillk
+
+
+class MockStillkHandler(BaseHTTPRequestHandler):
+    requests: list[tuple[str, str, dict | None]] = []
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A003
+        return
+
+    def _read_json(self) -> dict | None:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length == 0:
+            return None
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def _send(self, status: int, payload) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        MockStillkHandler.requests.append(("GET", self.path, None))
+        if parsed.path == "/api/experiments":
+            self._send(200, [{"id": "exp-1", "name": "baseline"}])
+            return
+        if parsed.path == "/api/runs":
+            experiment_id = parse_qs(parsed.query).get("experiment_id", [None])[0]
+            runs = [{"id": "run-1", "experiment_id": "exp-1", "name": "run-a"}]
+            if experiment_id and experiment_id != "exp-1":
+                runs = []
+            self._send(200, runs)
+            return
+        self._send(404, {"error": "run não encontrado"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        payload = self._read_json()
+        MockStillkHandler.requests.append(("POST", self.path, payload))
+        if self.path == "/api/experiments":
+            self._send(200, {"id": "exp-1", "name": payload["name"]})
+            return
+        if self.path == "/api/runs":
+            self._send(200, {"id": "run-1", **payload})
+            return
+        if self.path == "/api/runs/run-1/params":
+            self._send(200, {"ok": True})
+            return
+        if self.path == "/api/runs/run-1/metrics":
+            self._send(200, {"ok": True})
+            return
+        if self.path == "/api/runs/run-1/finish":
+            self._send(200, {"id": "run-1", "status": payload.get("status", "completed")})
+            return
+        if self.path == "/api/runs/missing/finish":
+            self._send(404, {"error": "run não encontrado"})
+            return
+        self._send(400, {"error": "rota desconhecida"})
+
+
+class StillkClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MockStillkHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        host, port = cls.server.server_address
+        cls.client = Stillk(f"http://{host}:{port}")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self) -> None:
+        MockStillkHandler.requests = []
+
+    def test_lists_experiments_and_runs(self) -> None:
+        experiments = self.client.experiments()
+        runs = self.client.runs()
+        filtered = self.client.runs("exp-1")
+        encoded = self.client.runs("exp 1/a")
+        self.assertEqual(experiments[0]["name"], "baseline")
+        self.assertEqual(runs[0]["id"], "run-1")
+        self.assertEqual(filtered[0]["experiment_id"], "exp-1")
+        self.assertEqual(encoded, [])
+        paths = [item[1] for item in MockStillkHandler.requests]
+        self.assertIn("/api/runs?experiment_id=exp+1%2Fa", paths)
+
+    def test_tracks_a_run(self) -> None:
+        experiment = self.client.experiment("baseline")
+        run = self.client.start_run(experiment["id"], "run-a")
+        self.client.log_params(run["id"], {"lr": "0.1"})
+        self.client.log_metric(run["id"], "accuracy", 0.96, 1)
+        finished = self.client.finish(run["id"])
+        self.assertEqual(experiment["id"], "exp-1")
+        self.assertEqual(run["name"], "run-a")
+        self.assertEqual(finished["status"], "completed")
+
+    def test_raises_the_api_error_message(self) -> None:
+        with self.assertRaises(RuntimeError) as raised:
+            self.client.finish("missing")
+        self.assertIn("run não encontrado", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
