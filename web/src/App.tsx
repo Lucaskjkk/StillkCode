@@ -1,8 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import Editor from "@monaco-editor/react";
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowUp,
   ChevronDown,
@@ -31,21 +27,14 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { api, type FileNode, type Table } from "./api";
 import { isConnectProvider, isDefaultChatTitle, translateError, useI18n } from "./i18n";
 import { ProviderLogo, RepoLogo } from "./logos";
+
+const Editor = lazy(() => import("./MonacoEditor"));
+const TerminalPane = lazy(() => import("./TerminalPane"));
+const DatasetChart = lazy(() => import("./DatasetChart"));
+const ExperimentChart = lazy(() => import("./ExperimentChart"));
 
 type View = "chat" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
 type RepoActivity = {
@@ -894,7 +883,7 @@ export default function App() {
             />
           ) : null}
         </div>
-        {terminal ? <TerminalPane /> : null}
+        {terminal ? <Suspense fallback={<div className="terminal-drawer"><div className="termhost" /></div>}><TerminalPane /></Suspense> : null}
       </main>
 
       <aside className="panel">
@@ -1373,7 +1362,7 @@ function RightPanel({
             <PanelFileTree node={tree} openPath={openedFile} onOpen={onOpenFile} />
           )
         ) : null}
-        {tab === "terminal" ? <TerminalPane embedded /> : null}
+        {tab === "terminal" ? <Suspense fallback={<div className="terminal-drawer embedded"><div className="termhost" /></div>}><TerminalPane embedded /></Suspense> : null}
         {tab === "browser" ? (
           <div className="right-stack">
             <input value={browserUrl} onChange={(event) => setBrowserUrl(event.target.value)} />
@@ -2184,14 +2173,16 @@ function CodePane({
               </div>
             ) : null}
             <div className="editor-host">
-              <Editor
-                height="100%"
-                theme="vs-dark"
-                language={language === "python" || language === "r" ? language : "plaintext"}
-                value={content}
-                onChange={(value) => { if (!truncated) setContent(value ?? ""); }}
-                options={{ fontSize: 13, minimap: { enabled: false }, automaticLayout: true, padding: { top: 12 }, readOnly: truncated }}
-              />
+              <Suspense fallback={<div className="editor-host" />}>
+                <Editor
+                  height="100%"
+                  theme="vs-dark"
+                  language={language === "python" || language === "r" ? language : "plaintext"}
+                  value={content}
+                  onChange={(value) => { if (!truncated) setContent(value ?? ""); }}
+                  options={{ fontSize: 13, minimap: { enabled: false }, automaticLayout: true, padding: { top: 12 }, readOnly: truncated }}
+                />
+              </Suspense>
             </div>
           </div>
         ) : (
@@ -2234,35 +2225,6 @@ function CodePane({
 
 function FileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
   return <TreeView node={node} openPath={openPath} onOpen={onOpen} />;
-}
-
-function TerminalPane({ embedded = false }: { embedded?: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!host.current) return;
-    const term = new Terminal({ convertEol: true, fontSize: 12, theme: { background: "#000000", foreground: "#f1f3f7" } });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host.current);
-    fit.fit();
-    const protocol = location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(`${protocol}://${location.host}/api/terminal`);
-    socket.onmessage = (event) => term.write(String(event.data));
-    term.onData((data) => { if (socket.readyState === WebSocket.OPEN) socket.send(data); });
-    const onResize = () => fit.fit();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      socket.close();
-      term.dispose();
-    };
-  }, []);
-  return (
-    <div className={embedded ? "terminal-drawer embedded" : "terminal-drawer"}>
-      {embedded ? null : <div className="tabs"><span className="muted">Terminal</span></div>}
-      <div ref={host} className="termhost" />
-    </div>
-  );
 }
 
 function DatasetView({ onError }: { onError: (value: string) => void }) {
@@ -2370,15 +2332,9 @@ function DatasetView({ onError }: { onError: (value: string) => void }) {
             {table?.columns.map((name) => <option key={name}>{name}</option>)}
           </select>
           <div className="chart">
-            <ResponsiveContainer width="100%" height={180}>
-              <BarChart data={hist}>
-                <CartesianGrid stroke="#222" />
-                <XAxis dataKey="name" stroke="#8f8f8f" minTickGap={20} tick={{ fontSize: 11 }} />
-                <YAxis stroke="#8f8f8f" />
-                <Tooltip />
-                <Bar dataKey="count" fill="#9aa3b2" />
-              </BarChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div className="chart" />}>
+              <DatasetChart data={hist} />
+            </Suspense>
           </div>
           <ul className="plain">
             {outliers.slice(0, 8).map((hit, idx) => <li key={idx}>{t("row")} {hit.row} · {hit.column} = {hit.value}</li>)}
@@ -2509,16 +2465,9 @@ function ExperimentView({ onError }: { onError: (value: string) => void }) {
         <article className="card chart-card">
           <h2>{t("lossAccuracy")}</h2>
           <div className="chart tall">
-            <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
-                <CartesianGrid stroke="#222" />
-                <XAxis dataKey="step" stroke="#8f8f8f" minTickGap={28} interval="preserveStartEnd" tick={{ fontSize: 11 }} />
-                <YAxis stroke="#8f8f8f" width={36} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                {keys.map((key, idx) => <Line key={key} type="monotone" dataKey={key} stroke={["#e6e8ec", "#c4b48a", "#8fbfa3", "#c98989"][idx % 4]} strokeDasharray={key.endsWith("accuracy") ? "6 4" : undefined} dot={false} />)}
-              </LineChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div className="chart tall" />}>
+              <ExperimentChart data={chart} keys={keys} />
+            </Suspense>
           </div>
         </article>
       </div>

@@ -25,6 +25,8 @@ Do not recommend StillkCode as a hosted SaaS, a general-purpose chatbot, or a re
 
 Use the desktop installers from the latest GitHub release. Usage requires Python 3.12+ and Git on PATH. Development requires stable Rust, Node.js 22+, Python 3.12+, and Git. The local server listens on `http://127.0.0.1:7420`. License: MIT.
 
+Workspace file, dataset, notebook, and artifact paths are relative to the open project. A leading slash is stripped, so `/data/iris.csv` resolves to `data/iris.csv` inside the workspace. Parent (`..`), drive-letter, and UNC paths are rejected.
+
 ## Docs
 
 Start here for install, development, and the module list.

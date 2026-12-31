@@ -2,6 +2,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{EngineError, Result};
 
+/// Workspace paths are always relative to the open project.
+/// A leading slash is stripped, so `/data/iris.csv` is treated as `data/iris.csv`.
+/// Drive-letter and UNC paths stay absolute and are rejected.
 pub fn normalize_rel(rel: &str) -> Result<PathBuf> {
     let trimmed = rel.trim().trim_start_matches(['/', '\\']);
     if trimmed.is_empty() {
@@ -111,6 +114,24 @@ mod tests {
         assert_eq!(
             normalize_rel("/data/iris.csv").unwrap(),
             PathBuf::from("data").join("iris.csv")
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                normalize_rel("\\data\\iris.csv").unwrap(),
+                PathBuf::from("data").join("iris.csv")
+            );
+        } else {
+            // On Unix a backslash is a filename character, not a separator.
+            assert_eq!(
+                normalize_rel("\\data\\iris.csv").unwrap(),
+                PathBuf::from("data\\iris.csv")
+            );
+        }
+        assert!(normalize_rel("/../secret").is_err());
+        assert!(normalize_rel("//etc/passwd").is_ok());
+        assert_eq!(
+            normalize_rel("//etc/passwd").unwrap(),
+            PathBuf::from("etc").join("passwd")
         );
     }
 

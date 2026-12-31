@@ -419,6 +419,7 @@ const ERRORS: Record<string, { en: string; pt: string }> = {
   "chat não encontrado": { en: "chat not found", pt: "chat não encontrado" },
   "provider não encontrado": { en: "provider not found", pt: "provider não encontrado" },
   "conexão de repositório não encontrada": { en: "repository connection not found", pt: "conexão de repositório não encontrada" },
+  "agente não encontrado": { en: "agent not found", pt: "agente não encontrado" },
   "este projeto ainda não tem repositório git": { en: "this project does not have a git repository yet", pt: "este projeto ainda não tem repositório git" },
   "mensagem de commit vazia": { en: "empty commit message", pt: "mensagem de commit vazia" },
   "não há alterações para commit": { en: "there are no changes to commit", pt: "não há alterações para commit" },

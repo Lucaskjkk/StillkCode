@@ -716,10 +716,13 @@ impl Store {
     }
 
     pub fn finish_run(&self, run_id: &str, status: &str, notes: Option<&str>) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE runs SET status = ?1, finished_at = ?2, notes = ?3 WHERE id = ?4",
             params![status, now(), notes, run_id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("run não encontrado"));
+        }
         Ok(())
     }
 
@@ -951,10 +954,14 @@ impl Store {
     }
 
     pub fn set_stage(&self, model_id: &str, version: i64, stage: &str) -> Result<()> {
-        self.conn.execute(
+        self.get_model(model_id)?;
+        let changed = self.conn.execute(
             "UPDATE model_versions SET stage = ?1 WHERE model_id = ?2 AND version = ?3",
             params![stage, model_id, version],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("versão não encontrada"));
+        }
         self.add_model_event(
             model_id,
             Some(version),
@@ -1954,6 +1961,7 @@ mod tests {
         let listed = store.list_runs(Some(&experiment.id)).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].status, "completed");
+        assert!(store.finish_run("missing", "completed", None).is_err());
 
         store
             .save_provider(
@@ -1971,5 +1979,98 @@ mod tests {
         assert_eq!(providers.len(), 1);
         assert!(providers[0].has_key);
         assert!(!encoded.contains("secret-key"));
+    }
+
+    fn temp_store(name: &str) -> (std::path::PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("stillk-store-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("stillk.db")).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn persists_chat_messages_and_model() {
+        let (dir, store) = temp_store("chat");
+        let chat = store
+            .create_chat(
+                "New chat",
+                "project",
+                "lab",
+                Some("C:/work/iris"),
+                Some("main"),
+            )
+            .unwrap();
+        store
+            .add_message(&chat.id, "user", "qual o baseline?")
+            .unwrap();
+        store
+            .add_message(&chat.id, "assistant", "logreg com lr 0.1")
+            .unwrap();
+        store.set_chat_model(&chat.id, "lab-2").unwrap();
+        store.set_chat_branch(&chat.id, "exp").unwrap();
+        let loaded = store.get_chat(&chat.id).unwrap();
+        let messages = store.list_messages(&chat.id).unwrap();
+        let listed = store.list_chats().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(loaded.title, "qual o baseline?");
+        assert_eq!(loaded.model, "lab-2");
+        assert_eq!(loaded.branch.as_deref(), Some("exp"));
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "user");
+        assert_eq!(listed[0].id, chat.id);
+        assert!(store.get_chat("missing").is_err());
+    }
+
+    #[test]
+    fn persists_model_stage_changes() {
+        let (dir, store) = temp_store("stage");
+        let model = store.create_model("iris-logreg", "classification").unwrap();
+        let version = store
+            .register_version(
+                &model.id,
+                None,
+                &json!({"accuracy": 0.96}),
+                "artifacts/model.json",
+                Some("initial"),
+            )
+            .unwrap();
+        store
+            .set_stage(&model.id, version.version, "production")
+            .unwrap();
+        let loaded = store.get_model(&model.id).unwrap();
+        let history = store.model_history(&model.id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(loaded.versions[0].stage, "production");
+        assert!(history.iter().any(|event| event.action == "stage"));
+        assert!(store.get_model("missing").is_err());
+        let missing = store.set_stage(&model.id, 99, "production").unwrap_err();
+        assert!(missing.to_string().contains("versão"));
+    }
+
+    #[test]
+    fn persists_pipelines_and_runs() {
+        let (dir, store) = temp_store("pipeline");
+        let pipeline = store
+            .save_pipeline(
+                "treino-iris",
+                &json!({"steps": [{"name": "perfil", "kind": "profile", "dataset": "data/iris.csv"}]}),
+                Some("every 60m"),
+            )
+            .unwrap();
+        let run = store.start_pipeline_run(&pipeline.id).unwrap();
+        store
+            .finish_pipeline_run(&run.id, "completed", "perfil ok")
+            .unwrap();
+        let listed = store.list_pipelines().unwrap();
+        let loaded = store.get_pipeline(&pipeline.id).unwrap();
+        let runs = store.list_pipeline_runs(Some(&pipeline.id)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(loaded.schedule.as_deref(), Some("every 60m"));
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "completed");
+        assert_eq!(runs[0].log, "perfil ok");
+        assert!(store.get_pipeline("missing").is_err());
     }
 }
