@@ -80,10 +80,7 @@ pub async fn verify(kind: &str, base_url: &str, token: &str) -> Result<String> {
                 "azure",
             )
             .await?;
-            let count = body
-                .get("count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let count = body.get("count").and_then(Value::as_u64).unwrap_or(0);
             Ok(format!("{count} projetos"))
         }
         _ => Err(EngineError::msg("tipo de repositório não suportado")),
@@ -111,7 +108,10 @@ pub async fn list_repos(host: &RepoHostAuth) -> Result<Vec<RemoteRepo>> {
                         name: item.get("name")?.as_str()?.to_string(),
                         full_name: item.get("full_name")?.as_str()?.to_string(),
                         clone_url: item.get("clone_url")?.as_str()?.to_string(),
-                        private: item.get("private").and_then(Value::as_bool).unwrap_or(false),
+                        private: item
+                            .get("private")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     })
                 })
                 .collect())
@@ -172,7 +172,10 @@ pub async fn list_repos(host: &RepoHostAuth) -> Result<Vec<RemoteRepo>> {
                         name: item.get("name")?.as_str()?.to_string(),
                         full_name,
                         clone_url,
-                        private: item.get("is_private").and_then(Value::as_bool).unwrap_or(false),
+                        private: item
+                            .get("is_private")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     })
                 })
                 .collect())
@@ -186,7 +189,12 @@ pub async fn list_repos(host: &RepoHostAuth) -> Result<Vec<RemoteRepo>> {
             )
             .await?;
             let mut repos = Vec::new();
-            for project in projects.get("value").and_then(Value::as_array).into_iter().flatten() {
+            for project in projects
+                .get("value")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 let Some(project_name) = project.get("name").and_then(Value::as_str) else {
                     continue;
                 };
@@ -197,7 +205,12 @@ pub async fn list_repos(host: &RepoHostAuth) -> Result<Vec<RemoteRepo>> {
                     "azure",
                 )
                 .await?;
-                for item in body.get("value").and_then(Value::as_array).into_iter().flatten() {
+                for item in body
+                    .get("value")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let Some(name) = item.get("name").and_then(Value::as_str) else {
                         continue;
                     };
@@ -254,7 +267,10 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
             };
             let body = get_json(
                 &client,
-                &format!("{base}/search/issues?q={}&per_page=50&sort=updated", urlencoding_token(&query)),
+                &format!(
+                    "{base}/search/issues?q={}&per_page=50&sort=updated",
+                    urlencoding_token(&query)
+                ),
                 &host.token,
                 "github",
             )
@@ -286,8 +302,16 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
                         id: item.get("id")?.to_string(),
                         title: item.get("title")?.as_str()?.to_string(),
                         number: item.get("iid").and_then(Value::as_i64).unwrap_or(0),
-                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
-                        url: item.get("web_url").and_then(Value::as_str).unwrap_or("").to_string(),
+                        state: item
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        url: item
+                            .get("web_url")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         repo: item
                             .get("references")
                             .and_then(|value| value.get("full"))
@@ -301,7 +325,11 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string(),
-                        updated_at: item.get("updated_at").and_then(Value::as_str).unwrap_or("").to_string(),
+                        updated_at: item
+                            .get("updated_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                     })
                 })
                 .collect())
@@ -335,7 +363,11 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
                         id: format!("{repo}:{number}"),
                         title,
                         number,
-                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+                        state: item
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         url: item
                             .pointer("/links/html/href")
                             .and_then(Value::as_str)
@@ -372,15 +404,30 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
                 else {
                     continue;
                 };
-                for item in body.get("values").and_then(Value::as_array).into_iter().flatten() {
+                for item in body
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let Some(title) = item.get("title").and_then(Value::as_str) else {
                         continue;
                     };
                     items.push(RepoItem {
-                        id: format!("{}:{}", repo.full_name, item.get("id").map(|value| value.to_string()).unwrap_or_default()),
+                        id: format!(
+                            "{}:{}",
+                            repo.full_name,
+                            item.get("id")
+                                .map(|value| value.to_string())
+                                .unwrap_or_default()
+                        ),
                         title: title.to_string(),
                         number: item.get("id").and_then(Value::as_i64).unwrap_or(0),
-                        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+                        state: item
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         url: item
                             .pointer("/links/html/href")
                             .and_then(Value::as_str)
@@ -424,17 +471,33 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
                 else {
                     continue;
                 };
-                for item in body.get("value").and_then(Value::as_array).into_iter().flatten() {
+                for item in body
+                    .get("value")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let Some(title) = item.get("title").and_then(Value::as_str) else {
                         continue;
                     };
-                    let number = item.get("pullRequestId").and_then(Value::as_i64).unwrap_or(0);
+                    let number = item
+                        .get("pullRequestId")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
                     items.push(RepoItem {
                         id: format!("{}:{number}", repo.full_name),
                         title: title.to_string(),
                         number,
-                        state: item.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
-                        url: item.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
+                        state: item
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        url: item
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         repo: repo.full_name.clone(),
                         host: host.name.clone(),
                         kind: host.kind.clone(),
@@ -459,7 +522,11 @@ async fn list_items(host: &RepoHostAuth, pulls: bool) -> Result<Vec<RepoItem>> {
 }
 
 fn github_item(item: &Value, host: &RepoHostAuth) -> Option<RepoItem> {
-    let url = item.get("html_url").and_then(Value::as_str).unwrap_or("").to_string();
+    let url = item
+        .get("html_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let repo = url
         .trim_start_matches("https://github.com/")
         .split("/pull/")
@@ -471,7 +538,11 @@ fn github_item(item: &Value, host: &RepoHostAuth) -> Option<RepoItem> {
         id: item.get("id")?.to_string(),
         title: item.get("title")?.as_str()?.to_string(),
         number: item.get("number").and_then(Value::as_i64).unwrap_or(0),
-        state: item.get("state").and_then(Value::as_str).unwrap_or("").to_string(),
+        state: item
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         url,
         repo,
         host: host.name.clone(),
@@ -481,7 +552,11 @@ fn github_item(item: &Value, host: &RepoHostAuth) -> Option<RepoItem> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        updated_at: item.get("updated_at").and_then(Value::as_str).unwrap_or("").to_string(),
+        updated_at: item
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
@@ -518,12 +593,7 @@ fn client() -> Result<reqwest::Client> {
         .map_err(|_| EngineError::msg("não foi possível iniciar o cliente HTTP"))
 }
 
-async fn get_json(
-    client: &reqwest::Client,
-    url: &str,
-    token: &str,
-    kind: &str,
-) -> Result<Value> {
+async fn get_json(client: &reqwest::Client, url: &str, token: &str, kind: &str) -> Result<Value> {
     let mut request = client.get(url);
     request = match kind {
         "gitlab" => request.header("PRIVATE-TOKEN", token).bearer_auth(token),
@@ -556,7 +626,10 @@ async fn get_json(
             .or_else(|| body.pointer("/error/message"))
             .and_then(Value::as_str)
             .unwrap_or("credencial recusada");
-        return Err(EngineError::msg(format!("{kind} ({}): {detail}", status.as_u16())));
+        return Err(EngineError::msg(format!(
+            "{kind} ({}): {detail}",
+            status.as_u16()
+        )));
     }
     Ok(body)
 }

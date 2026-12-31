@@ -118,7 +118,10 @@ pub async fn remote_usage(provider: &ProviderAuth) -> Option<(i64, i64)> {
     if limit <= 0.0 {
         return None;
     }
-    Some(((usage * 1000.0).round() as i64, (limit * 1000.0).round() as i64))
+    Some((
+        (usage * 1000.0).round() as i64,
+        (limit * 1000.0).round() as i64,
+    ))
 }
 
 async fn complete_openai(
@@ -149,7 +152,11 @@ async fn complete_openai(
         .await
         .map_err(|_| EngineError::msg(format!("{} respondeu de forma inválida", provider.name)))?;
     if !status.is_success() {
-        return Err(EngineError::msg(provider_error(&provider.name, status.as_u16(), &body)));
+        return Err(EngineError::msg(provider_error(
+            &provider.name,
+            status.as_u16(),
+            &body,
+        )));
     }
     let text = body
         .pointer("/choices/0/message/content")
@@ -206,15 +213,25 @@ async fn complete_anthropic(
         .await
         .map_err(|_| EngineError::msg(format!("{} respondeu de forma inválida", provider.name)))?;
     if !status.is_success() {
-        return Err(EngineError::msg(provider_error(&provider.name, status.as_u16(), &body)));
+        return Err(EngineError::msg(provider_error(
+            &provider.name,
+            status.as_u16(),
+            &body,
+        )));
     }
     let text = body
         .pointer("/content/0/text")
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
         .ok_or_else(|| EngineError::msg(format!("{} não devolveu texto", provider.name)))?;
-    let input = body.pointer("/usage/input_tokens").and_then(Value::as_i64).unwrap_or(0);
-    let output = body.pointer("/usage/output_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let input = body
+        .pointer("/usage/input_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let output = body
+        .pointer("/usage/output_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     Ok(Completion {
         text,
         tokens: input + output,
@@ -232,7 +249,8 @@ fn token_quota(headers: &reqwest::header::HeaderMap) -> (Option<i64>, Option<i64
     };
     (
         read("x-ratelimit-limit-tokens").or_else(|| read("anthropic-ratelimit-tokens-limit")),
-        read("x-ratelimit-remaining-tokens").or_else(|| read("anthropic-ratelimit-tokens-remaining")),
+        read("x-ratelimit-remaining-tokens")
+            .or_else(|| read("anthropic-ratelimit-tokens-remaining")),
     )
 }
 

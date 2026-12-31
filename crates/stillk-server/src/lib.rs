@@ -178,7 +178,10 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/dialog/file", post(dialog_file))
         .route("/api/dialog/folder", post(dialog_folder))
         .route("/api/repos/connect", post(connect_repo))
-        .route("/api/repos/hosts", get(list_repo_hosts).post(connect_repo_host))
+        .route(
+            "/api/repos/hosts",
+            get(list_repo_hosts).post(connect_repo_host),
+        )
         .route("/api/repos/oauth/start", post(start_repo_oauth))
         .route("/api/repos/oauth/{id}", get(repo_oauth_status))
         .route("/api/repos/oauth/{id}/open", post(open_repo_oauth))
@@ -213,7 +216,10 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/datasets/outliers", get(outlier_dataset))
         .route("/api/sql/connections", get(list_sql).post(save_sql))
         .route("/api/sql/query", post(run_sql))
-        .route("/api/experiments", get(list_experiments).post(create_experiment))
+        .route(
+            "/api/experiments",
+            get(list_experiments).post(create_experiment),
+        )
         .route("/api/runs", get(list_runs).post(start_run))
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/params", post(log_params))
@@ -225,12 +231,18 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .route("/api/models/{id}", get(get_model))
         .route("/api/models/{id}/versions", post(register_version))
         .route("/api/models/{id}/versions/{version}/stage", post(set_stage))
-        .route("/api/models/{id}/versions/{version}/export", post(export_version))
+        .route(
+            "/api/models/{id}/versions/{version}/export",
+            post(export_version),
+        )
         .route("/api/models/{id}/history", get(model_history))
         .route("/api/pipelines", get(list_pipelines).post(save_pipeline))
         .route("/api/pipelines/{id}/run", post(run_pipeline))
         .route("/api/pipeline-runs", get(list_pipeline_runs))
-        .route("/api/deployments", get(list_deployments).post(create_deployment))
+        .route(
+            "/api/deployments",
+            get(list_deployments).post(create_deployment),
+        )
         .route("/api/infer/{id}", post(infer))
         .route("/api/drift/check", post(check_drift))
         .route("/api/drift", get(list_drift))
@@ -256,9 +268,8 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .with_state(state.clone());
 
     if index.exists() {
-        app = app.fallback_service(
-            ServeDir::new(&web_dir).not_found_service(ServeFile::new(index)),
-        );
+        app =
+            app.fallback_service(ServeDir::new(&web_dir).not_found_service(ServeFile::new(index)));
     }
 
     let oauth_app = Router::new()
@@ -284,7 +295,10 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
 async fn bind_oauth_port(data_dir: &Path) -> anyhow::Result<u16> {
     let preferred = oauth::choose_oauth_port(data_dir);
     for port in preferred..preferred.saturating_add(10) {
-        if tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_ok() {
+        if tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
             oauth::save_oauth_port(data_dir, port);
             return Ok(port);
         }
@@ -437,7 +451,9 @@ async fn open_workspace(
     projects::open_existing(&guard.store, &path)?;
     guard.workspace = path;
     git::init_if_needed(&guard.workspace)?;
-    Ok(Json(json!({ "path": stillk_engine::paths::display_path(&guard.workspace) })))
+    Ok(Json(
+        json!({ "path": stillk_engine::paths::display_path(&guard.workspace) }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -445,7 +461,10 @@ struct OpenFileBody {
     path: String,
 }
 
-async fn open_file(State(state): State<AppState>, Json(body): Json<OpenFileBody>) -> ApiResult<Value> {
+async fn open_file(
+    State(state): State<AppState>,
+    Json(body): Json<OpenFileBody>,
+) -> ApiResult<Value> {
     let path = PathBuf::from(body.path.trim());
     if !path.is_file() {
         return Err(EngineError::msg("arquivo não encontrado").into());
@@ -580,9 +599,10 @@ async fn connect_repo(
         };
         (guard.data_dir.clone(), clone_url)
     };
-    let cloned = tokio::task::spawn_blocking(move || clone_repo(&data_dir, &clone_url, &public_url))
-        .await
-        .map_err(|err| EngineError::msg(err.to_string()))??;
+    let cloned =
+        tokio::task::spawn_blocking(move || clone_repo(&data_dir, &clone_url, &public_url))
+            .await
+            .map_err(|err| EngineError::msg(err.to_string()))??;
     let mut guard = state.inner.lock();
     projects::open_existing(&guard.store, &cloned)?;
     guard.workspace = cloned.clone();
@@ -620,13 +640,18 @@ async fn list_repo_activity(state: AppState, pulls: bool) -> ApiResult<Value> {
             Err(err) => errors.push(format!("{}: {err}", host.name)),
         }
     }
-    Ok(Json(json!({ "configured": true, "items": items, "errors": errors })))
+    Ok(Json(
+        json!({ "configured": true, "items": items, "errors": errors }),
+    ))
 }
 
 async fn provider_usage(State(state): State<AppState>) -> ApiResult<Value> {
     let (rows, auths) = {
         let guard = state.inner.lock();
-        (guard.store.list_provider_usage()?, guard.store.enabled_provider_auth()?)
+        (
+            guard.store.list_provider_usage()?,
+            guard.store.enabled_provider_auth()?,
+        )
     };
     let mut remote = std::collections::HashMap::new();
     for auth in auths {
@@ -639,7 +664,9 @@ async fn provider_usage(State(state): State<AppState>) -> ApiResult<Value> {
         .into_iter()
         .map(|(provider, tokens, limit, remaining)| {
             let percent = if let Some((used, quota)) = remote.get(&provider.id) {
-                ((*used as f64 / *quota as f64) * 100.0).round().clamp(0.0, 100.0) as i64
+                ((*used as f64 / *quota as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as i64
             } else if let (Some(limit), Some(remaining)) = (limit, remaining) {
                 if limit > 0 {
                     (((limit - remaining).max(0) as f64 / limit as f64) * 100.0).round() as i64
@@ -893,7 +920,14 @@ fn clone_repo(data_dir: &Path, url: &str, public_url: &str) -> stillk_engine::Re
         }));
     }
     let _ = std::process::Command::new("git")
-        .args(["-C", dest.to_string_lossy().as_ref(), "remote", "set-url", "origin", public_url])
+        .args([
+            "-C",
+            dest.to_string_lossy().as_ref(),
+            "remote",
+            "set-url",
+            "origin",
+            public_url,
+        ])
         .output();
     Ok(dest.canonicalize().unwrap_or(dest))
 }
@@ -939,7 +973,10 @@ struct PathQuery {
     column: Option<String>,
 }
 
-async fn list_files(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn list_files(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(files::tree(
         &guard.workspace,
@@ -948,10 +985,16 @@ async fn list_files(State(state): State<AppState>, Query(query): Query<PathQuery
     )?)))
 }
 
-async fn read_file(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn read_file(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let path = query.path.unwrap_or_default();
-    Ok(Json(json!(files::read_for_editor(&guard.workspace, &path)?)))
+    Ok(Json(json!(files::read_for_editor(
+        &guard.workspace,
+        &path
+    )?)))
 }
 
 #[derive(Deserialize)]
@@ -960,7 +1003,10 @@ struct WriteFile {
     content: String,
 }
 
-async fn write_file(State(state): State<AppState>, Json(body): Json<WriteFile>) -> ApiResult<Value> {
+async fn write_file(
+    State(state): State<AppState>,
+    Json(body): Json<WriteFile>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     files::write_text(&guard.workspace, &body.path, &body.content)?;
     Ok(Json(json!({ "ok": true })))
@@ -972,13 +1018,19 @@ struct CreateFile {
     kind: String,
 }
 
-async fn create_file(State(state): State<AppState>, Json(body): Json<CreateFile>) -> ApiResult<Value> {
+async fn create_file(
+    State(state): State<AppState>,
+    Json(body): Json<CreateFile>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     files::create_entry(&guard.workspace, &body.path, &body.kind)?;
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn delete_file(State(state): State<AppState>, Json(body): Json<PathQuery>) -> ApiResult<Value> {
+async fn delete_file(
+    State(state): State<AppState>,
+    Json(body): Json<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     files::delete_entry(&guard.workspace, body.path.as_deref().unwrap_or(""))?;
     Ok(Json(json!({ "ok": true })))
@@ -1002,7 +1054,9 @@ async fn git_diff(State(state): State<AppState>) -> ApiResult<Value> {
 
 async fn git_log(State(state): State<AppState>) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(git::log(&guard.workspace, 20).unwrap_or_default())))
+    Ok(Json(json!(
+        git::log(&guard.workspace, 20).unwrap_or_default()
+    )))
 }
 
 #[derive(Deserialize)]
@@ -1010,7 +1064,10 @@ struct CommitBody {
     message: String,
 }
 
-async fn git_commit(State(state): State<AppState>, Json(body): Json<CommitBody>) -> ApiResult<Value> {
+async fn git_commit(
+    State(state): State<AppState>,
+    Json(body): Json<CommitBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     git::commit(&guard.workspace, &body.message)?;
     Ok(Json(json!(git::status(&guard.workspace))))
@@ -1019,7 +1076,9 @@ async fn git_commit(State(state): State<AppState>, Json(body): Json<CommitBody>)
 async fn git_push(State(state): State<AppState>) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let output = git::push(&guard.workspace)?;
-    Ok(Json(json!({ "ok": true, "output": output, "status": git::status(&guard.workspace) })))
+    Ok(Json(
+        json!({ "ok": true, "output": output, "status": git::status(&guard.workspace) }),
+    ))
 }
 
 async fn venv_info(State(state): State<AppState>) -> Json<Value> {
@@ -1037,9 +1096,15 @@ struct InstallBody {
     packages: Vec<String>,
 }
 
-async fn venv_install(State(state): State<AppState>, Json(body): Json<InstallBody>) -> ApiResult<Value> {
+async fn venv_install(
+    State(state): State<AppState>,
+    Json(body): Json<InstallBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(venv::install(&guard.workspace, &body.packages)?)))
+    Ok(Json(json!(venv::install(
+        &guard.workspace,
+        &body.packages
+    )?)))
 }
 
 async fn list_notebooks(State(state): State<AppState>) -> ApiResult<Value> {
@@ -1047,7 +1112,10 @@ async fn list_notebooks(State(state): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!(notebook::list(&guard.workspace)?)))
 }
 
-async fn load_notebook(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn load_notebook(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(notebook::load(
         &guard.workspace,
@@ -1061,7 +1129,10 @@ struct RunNotebook {
     index: Option<usize>,
 }
 
-async fn run_notebook(State(state): State<AppState>, Json(body): Json<RunNotebook>) -> ApiResult<Value> {
+async fn run_notebook(
+    State(state): State<AppState>,
+    Json(body): Json<RunNotebook>,
+) -> ApiResult<Value> {
     let workspace = state.inner.lock().workspace.clone();
     let result = tokio::task::spawn_blocking(move || {
         if let Some(index) = body.index {
@@ -1080,7 +1151,10 @@ async fn list_datasets(State(state): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!(dataset::list_datasets(&guard.workspace)?)))
 }
 
-async fn preview_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn preview_dataset(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(dataset::preview(
         &guard.workspace,
@@ -1088,7 +1162,10 @@ async fn preview_dataset(State(state): State<AppState>, Query(query): Query<Path
     )?)))
 }
 
-async fn profile_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn profile_dataset(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(dataset::profile(
         &guard.workspace,
@@ -1096,7 +1173,10 @@ async fn profile_dataset(State(state): State<AppState>, Query(query): Query<Path
     )?)))
 }
 
-async fn corr_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn corr_dataset(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(dataset::correlation(
         &guard.workspace,
@@ -1104,7 +1184,10 @@ async fn corr_dataset(State(state): State<AppState>, Query(query): Query<PathQue
     )?)))
 }
 
-async fn dist_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn dist_dataset(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(dataset::distribution(
         &guard.workspace,
@@ -1113,7 +1196,10 @@ async fn dist_dataset(State(state): State<AppState>, Query(query): Query<PathQue
     )?)))
 }
 
-async fn outlier_dataset(State(state): State<AppState>, Query(query): Query<PathQuery>) -> ApiResult<Value> {
+async fn outlier_dataset(
+    State(state): State<AppState>,
+    Query(query): Query<PathQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(dataset::outliers(
         &guard.workspace,
@@ -1127,7 +1213,9 @@ async fn list_sql(State(state): State<AppState>) -> ApiResult<Value> {
     let connections = guard.store.list_connections()?;
     let safe: Vec<Value> = connections
         .into_iter()
-        .map(|c| json!({"id": c.id, "name": c.name, "engine": c.engine, "created_at": c.created_at}))
+        .map(
+            |c| json!({"id": c.id, "name": c.name, "engine": c.engine, "created_at": c.created_at}),
+        )
         .collect();
     Ok(Json(json!(safe)))
 }
@@ -1141,8 +1229,12 @@ struct SaveSql {
 
 async fn save_sql(State(state): State<AppState>, Json(body): Json<SaveSql>) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    let saved = guard.store.save_connection(&body.name, &body.engine, &body.url)?;
-    Ok(Json(json!({"id": saved.id, "name": saved.name, "engine": saved.engine})))
+    let saved = guard
+        .store
+        .save_connection(&body.name, &body.engine, &body.url)?;
+    Ok(Json(
+        json!({"id": saved.id, "name": saved.name, "engine": saved.engine}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1166,7 +1258,9 @@ async fn run_sql(State(state): State<AppState>, Json(body): Json<RunSql>) -> Api
             )
         }
     };
-    Ok(Json(json!(sql::run_query(&engine, &url, &body.query).await?)))
+    Ok(Json(json!(
+        sql::run_query(&engine, &url, &body.query).await?
+    )))
 }
 
 async fn list_experiments(State(state): State<AppState>) -> ApiResult<Value> {
@@ -1179,9 +1273,14 @@ struct NameBody {
     name: String,
 }
 
-async fn create_experiment(State(state): State<AppState>, Json(body): Json<NameBody>) -> ApiResult<Value> {
+async fn create_experiment(
+    State(state): State<AppState>,
+    Json(body): Json<NameBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.create_experiment(&body.name, None)?)))
+    Ok(Json(json!(guard
+        .store
+        .create_experiment(&body.name, None)?)))
 }
 
 #[derive(Deserialize)]
@@ -1189,9 +1288,14 @@ struct ExperimentQuery {
     experiment_id: Option<String>,
 }
 
-async fn list_runs(State(state): State<AppState>, Query(query): Query<ExperimentQuery>) -> ApiResult<Value> {
+async fn list_runs(
+    State(state): State<AppState>,
+    Query(query): Query<ExperimentQuery>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.list_runs(query.experiment_id.as_deref())?)))
+    Ok(Json(json!(guard
+        .store
+        .list_runs(query.experiment_id.as_deref())?)))
 }
 
 #[derive(Deserialize)]
@@ -1202,10 +1306,15 @@ struct StartRun {
 
 async fn start_run(State(state): State<AppState>, Json(body): Json<StartRun>) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.start_run(&body.experiment_id, &body.name)?)))
+    Ok(Json(json!(guard
+        .store
+        .start_run(&body.experiment_id, &body.name)?)))
 }
 
-async fn get_run(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn get_run(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.get_run(&id)?)))
 }
@@ -1293,7 +1402,10 @@ struct CompareBody {
     ids: Vec<String>,
 }
 
-async fn compare_runs(State(state): State<AppState>, Json(body): Json<CompareBody>) -> ApiResult<Value> {
+async fn compare_runs(
+    State(state): State<AppState>,
+    Json(body): Json<CompareBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let runs = body
         .ids
@@ -1314,12 +1426,20 @@ struct CreateModel {
     task: String,
 }
 
-async fn create_model(State(state): State<AppState>, Json(body): Json<CreateModel>) -> ApiResult<Value> {
+async fn create_model(
+    State(state): State<AppState>,
+    Json(body): Json<CreateModel>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.create_model(&body.name, &body.task)?)))
+    Ok(Json(json!(guard
+        .store
+        .create_model(&body.name, &body.task)?)))
 }
 
-async fn get_model(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn get_model(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.get_model(&id)?)))
 }
@@ -1383,7 +1503,10 @@ async fn export_version(
     Ok(Json(json!({ "path": path })))
 }
 
-async fn model_history(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn model_history(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.model_history(&id)?)))
 }
@@ -1400,7 +1523,10 @@ struct PipelineBody {
     schedule: Option<String>,
 }
 
-async fn save_pipeline(State(state): State<AppState>, Json(body): Json<PipelineBody>) -> ApiResult<Value> {
+async fn save_pipeline(
+    State(state): State<AppState>,
+    Json(body): Json<PipelineBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.save_pipeline(
         &body.name,
@@ -1409,15 +1535,19 @@ async fn save_pipeline(State(state): State<AppState>, Json(body): Json<PipelineB
     )?)))
 }
 
-async fn run_pipeline(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn run_pipeline(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let (workspace, run_id, steps) = {
         let guard = state.inner.lock();
         let (run_id, steps) = runtime::begin_pipeline(&guard.store, &id)?;
         (guard.workspace.clone(), run_id, steps)
     };
-    let (ok, log) = tokio::task::spawn_blocking(move || runtime::execute_pipeline_steps(&workspace, &steps))
-        .await
-        .map_err(|err| EngineError::msg(err.to_string()))?;
+    let (ok, log) =
+        tokio::task::spawn_blocking(move || runtime::execute_pipeline_steps(&workspace, &steps))
+            .await
+            .map_err(|err| EngineError::msg(err.to_string()))?;
     state.inner.lock().store.finish_pipeline_run(
         &run_id,
         if ok { "completed" } else { "failed" },
@@ -1443,11 +1573,15 @@ struct DeployBody {
     name: String,
 }
 
-async fn create_deployment(State(state): State<AppState>, Json(body): Json<DeployBody>) -> ApiResult<Value> {
+async fn create_deployment(
+    State(state): State<AppState>,
+    Json(body): Json<DeployBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    let deployment = guard
-        .store
-        .create_deployment(&body.model_id, body.version, &body.name, "/api/infer")?;
+    let deployment =
+        guard
+            .store
+            .create_deployment(&body.model_id, body.version, &body.name, "/api/infer")?;
     let endpoint = format!("/api/infer/{}", deployment.id);
     Ok(Json(json!({
         "id": deployment.id,
@@ -1481,7 +1615,10 @@ struct DriftBody {
     current: String,
 }
 
-async fn check_drift(State(state): State<AppState>, Json(body): Json<DriftBody>) -> ApiResult<Value> {
+async fn check_drift(
+    State(state): State<AppState>,
+    Json(body): Json<DriftBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let detail = runtime::check_drift(&guard.workspace, &body.baseline, &body.current)?;
     if let Some(deployment_id) = body.deployment_id {
@@ -1537,7 +1674,10 @@ fn default_chat_model(store: &Store) -> Result<String, EngineError> {
     let providers = store.list_providers()?;
     Ok(providers
         .iter()
-        .find(|item| item.active && providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled))
+        .find(|item| {
+            item.active
+                && providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled)
+        })
         .or_else(|| {
             providers.iter().find(|item| {
                 providers::provider_ready(&item.kind, &item.base_url, item.has_key, item.enabled)
@@ -1547,10 +1687,7 @@ fn default_chat_model(store: &Store) -> Result<String, EngineError> {
         .unwrap_or_else(|| "Connect a provider".into()))
 }
 
-fn resolve_chat_provider(
-    store: &Store,
-    model: &str,
-) -> Result<Option<ProviderAuth>, EngineError> {
+fn resolve_chat_provider(store: &Store, model: &str) -> Result<Option<ProviderAuth>, EngineError> {
     if let Some(provider) = store.provider_by_name(model)? {
         return Ok(Some(provider));
     }
@@ -1570,13 +1707,20 @@ fn current_branch(workspace: &std::path::Path) -> Option<String> {
     }
 }
 
-async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>) -> ApiResult<Value> {
+async fn create_chat(
+    State(state): State<AppState>,
+    Json(body): Json<CreateChat>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     if guard.workspace.is_dir() {
         let _ = projects::open_existing(&guard.store, &guard.workspace);
     }
     let requested = body.model.as_deref().unwrap_or("");
-    let model = if requested.is_empty() || requested == "Stillk Copilot" || requested == "Conecte um provedor" || requested == "Connect a provider" {
+    let model = if requested.is_empty()
+        || requested == "Stillk Copilot"
+        || requested == "Conecte um provedor"
+        || requested == "Connect a provider"
+    {
         default_chat_model(&guard.store)?
     } else {
         requested.to_string()
@@ -1591,7 +1735,10 @@ async fn create_chat(State(state): State<AppState>, Json(body): Json<CreateChat>
     Ok(Json(json!(chat)))
 }
 
-async fn get_chat(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn get_chat(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let chat = guard.store.get_chat(&id)?;
     let messages = guard.store.list_messages(&id)?;
@@ -1654,10 +1801,15 @@ async fn post_chat_message(
     let assistant = guard.store.add_message(&id, "assistant", &answer)?;
     let chat = guard.store.get_chat(&id)?;
     let messages = guard.store.list_messages(&id)?;
-    Ok(Json(json!({ "chat": chat, "message": assistant, "messages": messages, "files": written })))
+    Ok(Json(
+        json!({ "chat": chat, "message": assistant, "messages": messages, "files": written }),
+    ))
 }
 
-fn provider_auth_ready(store: &stillk_engine::Store, provider: &ProviderAuth) -> Result<bool, EngineError> {
+fn provider_auth_ready(
+    store: &stillk_engine::Store,
+    provider: &ProviderAuth,
+) -> Result<bool, EngineError> {
     let listed = store.list_providers()?;
     Ok(listed.iter().any(|item| {
         item.id == provider.id
@@ -1671,7 +1823,10 @@ async fn list_agents(State(state): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!(guard.store.list_agents(&path)?)))
 }
 
-async fn get_agent(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> ApiResult<Value> {
+async fn get_agent(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     Ok(Json(json!(guard.store.get_agent(&id)?)))
 }
@@ -1682,7 +1837,10 @@ struct StartAgentsBody {
     provider: Option<String>,
 }
 
-async fn start_agents(State(state): State<AppState>, Json(body): Json<StartAgentsBody>) -> ApiResult<Value> {
+async fn start_agents(
+    State(state): State<AppState>,
+    Json(body): Json<StartAgentsBody>,
+) -> ApiResult<Value> {
     let tasks: Vec<String> = body
         .tasks
         .into_iter()
@@ -1710,7 +1868,11 @@ async fn start_agents(State(state): State<AppState>, Json(body): Json<StartAgent
         let mut started = Vec::new();
         for task in &tasks {
             let title: String = task.chars().take(48).collect();
-            started.push(guard.store.create_agent(&project_path, &title, task, &provider.name)?);
+            started.push(
+                guard
+                    .store
+                    .create_agent(&project_path, &title, task, &provider.name)?,
+            );
         }
         (provider, guard.workspace.clone(), project_path, started)
     };
@@ -1741,7 +1903,9 @@ async fn start_agents(State(state): State<AppState>, Json(body): Json<StartAgent
                     }) {
                         Ok(written) => {
                             let reply = agents::visible_reply(&completion.text, &written);
-                            let _ = guard.store.finish_agent(&agent_id, "done", &reply, &written, "");
+                            let _ = guard
+                                .store
+                                .finish_agent(&agent_id, "done", &reply, &written, "");
                         }
                         Err(error) => {
                             let _ = guard.store.finish_agent(
@@ -1755,7 +1919,10 @@ async fn start_agents(State(state): State<AppState>, Json(body): Json<StartAgent
                     }
                 }
                 Err(error) => {
-                    let _ = guard.store.finish_agent(&agent_id, "error", "", &[], &error.to_string());
+                    let _ =
+                        guard
+                            .store
+                            .finish_agent(&agent_id, "error", "", &[], &error.to_string());
                 }
             }
         });
@@ -1793,7 +1960,10 @@ struct ChannelBody {
     detail: Option<String>,
 }
 
-async fn connect_channel(State(state): State<AppState>, Json(body): Json<ChannelBody>) -> ApiResult<Value> {
+async fn connect_channel(
+    State(state): State<AppState>,
+    Json(body): Json<ChannelBody>,
+) -> ApiResult<Value> {
     let guard = state.inner.lock();
     let channel = guard.store.connect_channel(
         &body.kind,
@@ -1822,7 +1992,10 @@ struct ProviderBody {
     protocol: Option<String>,
 }
 
-async fn save_provider(State(state): State<AppState>, Json(body): Json<ProviderBody>) -> ApiResult<Value> {
+async fn save_provider(
+    State(state): State<AppState>,
+    Json(body): Json<ProviderBody>,
+) -> ApiResult<Value> {
     let name = body.name.trim();
     let base_url = body.base_url.trim();
     let model = body.model.trim();
@@ -1873,7 +2046,9 @@ async fn set_provider_enabled(
     Json(body): Json<ProviderEnabledBody>,
 ) -> ApiResult<Value> {
     let guard = state.inner.lock();
-    Ok(Json(json!(guard.store.set_provider_enabled(&id, body.enabled)?)))
+    Ok(Json(json!(guard
+        .store
+        .set_provider_enabled(&id, body.enabled)?)))
 }
 
 async fn check_provider(

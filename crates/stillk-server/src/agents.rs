@@ -243,7 +243,8 @@ mod tests {
     fn rejects_parent_paths() {
         let dir = std::env::temp_dir().join(format!("stillk-agent-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
-        let err = apply_file_edits(&dir, &[("../outside.txt".into(), "nope\n".into())]).unwrap_err();
+        let err =
+            apply_file_edits(&dir, &[("../outside.txt".into(), "nope\n".into())]).unwrap_err();
         let _ = fs::remove_dir_all(&dir);
         assert!(err.to_string().contains("fora") || err.to_string().contains("workspace"));
     }

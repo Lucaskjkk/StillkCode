@@ -54,9 +54,9 @@ pub fn load(root: &Path, rel: &str) -> Result<Notebook> {
                     items
                         .iter()
                         .filter_map(|item| {
-                            item.get("text")
-                                .map(join_source_value)
-                                .or_else(|| item.get("data")?.get("text/plain").map(join_source_value))
+                            item.get("text").map(join_source_value).or_else(|| {
+                                item.get("data")?.get("text/plain").map(join_source_value)
+                            })
                         })
                         .collect()
                 })
