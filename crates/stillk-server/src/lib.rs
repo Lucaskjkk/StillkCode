@@ -289,8 +289,10 @@ pub async fn bind(config: ServerConfig) -> anyhow::Result<BoundServer> {
         .route("/api/chats/{id}", get(get_chat))
         .route("/api/chats/{id}/messages", post(post_chat_message))
         .route("/api/chats/{id}/model", post(set_chat_model))
+        .route("/api/chats/{id}/branch", post(set_chat_branch))
         .route("/api/agents", get(list_agents).post(start_agents))
         .route("/api/agents/{id}", get(get_agent))
+        .route("/api/agents/{id}/finish", post(finish_agent))
         .route("/api/channels", get(list_channels).post(connect_channel))
         .route("/api/providers/catalog", get(provider_catalog))
         .route("/api/providers", get(list_providers).post(save_provider))
@@ -1989,6 +1991,44 @@ async fn set_chat_model(
         return Err(EngineError::msg("Connect a provider").into());
     }
     Ok(Json(json!(guard.store.set_chat_model(&id, &body.model)?)))
+}
+
+#[derive(Deserialize)]
+struct ChatBranchBody {
+    branch: String,
+}
+
+async fn set_chat_branch(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ChatBranchBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    guard.store.set_chat_branch(&id, body.branch.trim())?;
+    Ok(Json(json!(guard.store.get_chat(&id)?)))
+}
+
+#[derive(Deserialize)]
+struct FinishAgentBody {
+    status: Option<String>,
+    result: Option<String>,
+    files: Option<Vec<String>>,
+    error: Option<String>,
+}
+
+async fn finish_agent(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<FinishAgentBody>,
+) -> ApiResult<Value> {
+    let guard = state.inner.lock();
+    let status = body.status.as_deref().unwrap_or("done");
+    let result = body.result.as_deref().unwrap_or("");
+    let files = body.files.unwrap_or_default();
+    let error = body.error.as_deref().unwrap_or("");
+    Ok(Json(json!(guard
+        .store
+        .finish_agent(&id, status, result, &files, error)?)))
 }
 
 async fn list_channels(State(state): State<AppState>) -> ApiResult<Value> {

@@ -13,6 +13,7 @@ static HOME_LOCK: Mutex<()> = Mutex::const_new(());
 struct TestServer {
     addr: std::net::SocketAddr,
     home: PathBuf,
+    workspace: PathBuf,
     task: JoinHandle<()>,
     _guard: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -21,6 +22,9 @@ impl Drop for TestServer {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.home);
+        if self.workspace != sample_workspace() {
+            let _ = std::fs::remove_dir_all(&self.workspace);
+        }
     }
 }
 
@@ -36,6 +40,10 @@ fn client() -> reqwest::Client {
 }
 
 async fn boot() -> TestServer {
+    boot_with(sample_workspace()).await
+}
+
+async fn boot_with(workspace: PathBuf) -> TestServer {
     let guard = HOME_LOCK.lock().await;
     let home = std::env::temp_dir().join(format!(
         "stillk-http-{}-{}",
@@ -52,7 +60,7 @@ async fn boot() -> TestServer {
     let bound = bind(ServerConfig {
         host: "127.0.0.1".into(),
         port: 0,
-        workspace: Some(sample_workspace()),
+        workspace: Some(workspace.clone()),
         web: None,
     })
     .await
@@ -75,6 +83,7 @@ async fn boot() -> TestServer {
             return TestServer {
                 addr,
                 home,
+                workspace,
                 task,
                 _guard: guard,
             };
@@ -88,6 +97,27 @@ async fn boot() -> TestServer {
 async fn get_json(addr: std::net::SocketAddr, path: &str) -> (reqwest::StatusCode, Value) {
     let response = client()
         .get(format!("http://{addr}{path}"))
+        .send()
+        .await
+        .expect("request");
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+async fn post_json(
+    addr: std::net::SocketAddr,
+    path: &str,
+    payload: Value,
+    timeout: Duration,
+) -> (reqwest::StatusCode, Value) {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .expect("http client");
+    let response = client
+        .post(format!("http://{addr}{path}"))
+        .json(&payload)
         .send()
         .await
         .expect("request");
@@ -130,6 +160,7 @@ async fn missing_resources_return_404_bodies() {
         "/api/files/read?path=missing.txt",
         "/api/models/missing-model",
         "/api/chats/missing-chat",
+        "/api/agents/missing-agent",
         "/api/notebooks/load?path=notebooks/missing.ipynb",
     ];
     for path in cases {
@@ -147,6 +178,32 @@ async fn missing_resources_return_404_bodies() {
     let health = get_json(server.addr, "/api/health").await;
     assert_eq!(health.0, reqwest::StatusCode::OK);
     assert_eq!(health.1["ok"], true);
+
+    let missing_branch = post_json(
+        server.addr,
+        "/api/chats/missing-chat/branch",
+        serde_json::json!({ "branch": "exp" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_branch.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_branch.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("chat não encontrado"));
+
+    let missing_finish = post_json(
+        server.addr,
+        "/api/agents/missing-agent/finish",
+        serde_json::json!({ "status": "done" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_finish.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_finish.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("agente não encontrado"));
 }
 
 #[tokio::test]
