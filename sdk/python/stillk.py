@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -40,7 +41,8 @@ class Stillk:
     def runs(self, experiment_id: str | None = None) -> list:
         path = "/api/runs"
         if experiment_id:
-            path = f"{path}?experiment_id={experiment_id}"
+            query = urllib.parse.urlencode({"experiment_id": experiment_id})
+            path = f"{path}?{query}"
         return self._request("GET", path)
 
     def experiment(self, name: str) -> dict:

@@ -78,6 +78,8 @@ print(client.runs(experiment_id))    # lista os runs de um experimento
 
 Além desses helpers de listagem, o cliente cria experimentos, inicia runs, registra parâmetros e métricas e finaliza o run.
 
+No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`.
+
 ## Caminhos do workspace
 
 A API de arquivos, datasets, notebooks e artefatos resolve caminhos em relação à pasta do projeto aberto. Uma barra inicial é removida: `/data/iris.csv` aponta para `data/iris.csv` dentro do workspace. Caminhos com `..`, letra de unidade (`C:/...`) ou UNC continuam recusados, para o motor não sair do projeto.
@@ -89,6 +91,7 @@ cargo fmt --all -- --check
 cargo clippy -p stillk-engine -p stillk-server --all-targets -- -D warnings
 cargo test -p stillk-engine -p stillk-server
 npm --prefix web run build
+python -m unittest discover -s sdk/python -p "test_*.py"
 ```
 
 O workflow de CI em `.github/workflows/ci.yml` executa esses passos em cada pull request.

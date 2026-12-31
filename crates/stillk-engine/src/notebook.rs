@@ -152,7 +152,12 @@ fn persist_output(root: &Path, rel: &str, index: usize, result: &CellResult) -> 
                 "name": if result.ok { "stdout" } else { "stderr" },
                 "text": text
             }]);
-            cell["execution_count"] = json!(index + 1);
+            let next_count = cell
+                .get("execution_count")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0)
+                + 1;
+            cell["execution_count"] = json!(next_count);
         }
     }
     std::fs::write(path, serde_json::to_string_pretty(&value)?)?;
@@ -240,5 +245,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.ok);
         assert!(result.stdout.contains("Exploração do iris"));
+    }
+
+    #[test]
+    fn persist_keeps_notebook_metadata() {
+        let dir = copy_sample_workspace("metadata");
+        let path = dir.join("notebooks").join("explore.ipynb");
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["metadata"]["stillk_keep"] = json!("yes");
+        value["cells"][0]["metadata"]["keep_cell"] = json!(true);
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        let before_count = value["cells"][1]["execution_count"].as_i64().unwrap_or(0);
+
+        let result = run_cell(&dir, "notebooks/explore.ipynb", 1).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(result.ok, "stderr: {}", result.stderr);
+        assert_eq!(saved["nbformat"], 4);
+        assert_eq!(saved["nbformat_minor"], 5);
+        assert_eq!(saved["metadata"]["kernelspec"]["name"], "python3");
+        assert_eq!(saved["metadata"]["stillk_keep"], "yes");
+        assert_eq!(saved["cells"][0]["metadata"]["keep_cell"], true);
+        assert_eq!(saved["cells"][0]["cell_type"], "markdown");
+        assert_eq!(
+            saved["cells"][1]["execution_count"].as_i64().unwrap(),
+            before_count + 1
+        );
+        let keys: Vec<&str> = saved
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["cells", "metadata", "nbformat", "nbformat_minor"]
+        );
     }
 }

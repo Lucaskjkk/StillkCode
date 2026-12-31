@@ -126,7 +126,28 @@ pub async fn serve_cli() -> anyhow::Result<()> {
     serve(Args::parse().into()).await
 }
 
+pub struct BoundServer {
+    addr: SocketAddr,
+    listener: tokio::net::TcpListener,
+    app: Router,
+}
+
+impl BoundServer {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub async fn run(self) -> anyhow::Result<()> {
+        axum::serve(self.listener, self.app).await?;
+        Ok(())
+    }
+}
+
 pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
+    bind(config).await?.run().await
+}
+
+pub async fn bind(config: ServerConfig) -> anyhow::Result<BoundServer> {
     let data_dir = default_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let store = Store::open(&data_dir.join("stillk.db"))?;
@@ -302,10 +323,15 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     });
 
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
-    tracing::info!("StillkCode em http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
-    Ok(())
+    let addr = listener.local_addr()?;
+    state.inner.lock().base_url = format!("http://{addr}");
+    tracing::info!("StillkCode em http://{addr}");
+    Ok(BoundServer {
+        addr,
+        listener,
+        app,
+    })
 }
 
 async fn bind_oauth_port(data_dir: &Path) -> anyhow::Result<u16> {
@@ -2153,6 +2179,10 @@ mod tests {
         );
         assert_eq!(
             api_status(&EngineError::msg("já existe")),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            api_status(&EngineError::msg("estágio inválido")),
             StatusCode::BAD_REQUEST
         );
     }
