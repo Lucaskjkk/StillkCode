@@ -284,6 +284,8 @@ pub struct Provider {
     pub created_at: String,
 }
 
+pub type ProviderUsageRow = (Provider, i64, Option<i64>, Option<i64>);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepoHost {
     pub id: String,
@@ -472,7 +474,10 @@ impl Store {
             [],
         );
         let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_limit INTEGER", []);
-        let _ = conn.execute("ALTER TABLE providers ADD COLUMN usage_remaining INTEGER", []);
+        let _ = conn.execute(
+            "ALTER TABLE providers ADD COLUMN usage_remaining INTEGER",
+            [],
+        );
         let _ = conn.execute(
             "ALTER TABLE repo_hosts ADD COLUMN refresh_token TEXT NOT NULL DEFAULT ''",
             [],
@@ -502,12 +507,17 @@ impl Store {
         let mut kept: Vec<(String, String, String)> = Vec::new();
         for project in projects {
             let normalized = crate::paths::display_path(Path::new(&project.path));
-            if kept.iter().any(|(path, _, _)| crate::paths::same_path(path, &normalized)) {
+            if kept
+                .iter()
+                .any(|(path, _, _)| crate::paths::same_path(path, &normalized))
+            {
                 let _ = self.conn.execute(
                     "UPDATE chats SET project_path = ?1 WHERE project_path = ?2",
                     params![normalized, project.path],
                 );
-                let _ = self.conn.execute("DELETE FROM projects WHERE id = ?1", params![project.id]);
+                let _ = self
+                    .conn
+                    .execute("DELETE FROM projects WHERE id = ?1", params![project.id]);
                 continue;
             }
             kept.push((normalized, project.id, project.path));
@@ -676,7 +686,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn log_artifact(&self, run_id: &str, name: &str, path: &str, kind: &str) -> Result<Artifact> {
+    pub fn log_artifact(
+        &self,
+        run_id: &str,
+        name: &str,
+        path: &str,
+        kind: &str,
+    ) -> Result<Artifact> {
         let artifact = Artifact {
             id: new_id(),
             run_id: run_id.to_string(),
@@ -1164,7 +1180,12 @@ impl Store {
             .ok_or_else(|| EngineError::msg("deploy não encontrado"))
     }
 
-    pub fn save_drift(&self, deployment_id: &str, score: f64, detail: &Value) -> Result<DriftReport> {
+    pub fn save_drift(
+        &self,
+        deployment_id: &str,
+        score: f64,
+        detail: &Value,
+    ) -> Result<DriftReport> {
         let report = DriftReport {
             id: new_id(),
             deployment_id: deployment_id.to_string(),
@@ -1584,7 +1605,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn list_provider_usage(&self) -> Result<Vec<(Provider, i64, Option<i64>, Option<i64>)>> {
+    pub fn list_provider_usage(&self) -> Result<Vec<ProviderUsageRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, name, base_url, api_key, model, protocol, active, enabled, created_at,
                     tokens_used, usage_limit, usage_remaining
@@ -1842,7 +1863,7 @@ impl Store {
             "SELECT id, project_path, title, task, provider, status, result, files, error, created_at, updated_at
              FROM agents ORDER BY created_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| map_agent(row))?;
+        let rows = stmt.query_map([], map_agent)?;
         Ok(rows
             .filter_map(|row| row.ok())
             .filter(|agent| crate::paths::same_path(&agent.project_path, project_path))
@@ -1914,4 +1935,41 @@ fn map_drift(row: &rusqlite::Row<'_>) -> rusqlite::Result<DriftReport> {
         detail: serde_json::from_str(&detail_raw).unwrap_or(json!({})),
         created_at: row.get(4)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stores_experiments_and_hides_provider_keys() {
+        let dir = std::env::temp_dir().join(format!("stillk-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("stillk.db")).unwrap();
+        let experiment = store.create_experiment("baseline", None).unwrap();
+        let run = store.start_run(&experiment.id, "run-a").unwrap();
+        store.log_metric(&run.id, "accuracy", 0.9, 1).unwrap();
+        store.finish_run(&run.id, "completed", None).unwrap();
+        let listed = store.list_runs(Some(&experiment.id)).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].status, "completed");
+
+        store
+            .save_provider(
+                "openai",
+                "lab",
+                "https://api.openai.com/v1",
+                "secret-key",
+                "gpt",
+                "openai",
+            )
+            .unwrap();
+        let providers = store.list_providers().unwrap();
+        let encoded = serde_json::to_string(&providers).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(providers.len(), 1);
+        assert!(providers[0].has_key);
+        assert!(!encoded.contains("secret-key"));
+    }
 }

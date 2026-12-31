@@ -87,10 +87,12 @@ pub struct OutlierHit {
 }
 
 pub fn list_datasets(root: &Path) -> Result<Vec<String>> {
-    Ok(files::list_by_ext(root, &["csv", "parquet", "json", "jsonl"])?
-        .into_iter()
-        .filter(|path| path.starts_with("data/") || path.starts_with("datasets/"))
-        .collect())
+    Ok(
+        files::list_by_ext(root, &["csv", "parquet", "json", "jsonl"])?
+            .into_iter()
+            .filter(|path| path.starts_with("data/") || path.starts_with("datasets/"))
+            .collect(),
+    )
 }
 
 pub fn load_file(root: &Path, rel: &str, limit: usize) -> Result<Table> {
@@ -143,7 +145,12 @@ pub fn profile_table(table: &Table) -> DatasetProfile {
             .collect();
         let nulls = values.iter().filter(|v| is_null(**v)).count();
         null_cells += nulls;
-        let present: Vec<&str> = values.iter().copied().flatten().filter(|v| !is_null(Some(v))).collect();
+        let present: Vec<&str> = values
+            .iter()
+            .copied()
+            .flatten()
+            .filter(|v| !is_null(Some(v)))
+            .collect();
         let numeric: Vec<f64> = present.iter().filter_map(|v| v.parse().ok()).collect();
         let dtype = if !present.is_empty() && numeric.len() == present.len() {
             "number"
@@ -194,9 +201,7 @@ pub fn correlation_table(table: &Table) -> CorrelationMatrix {
     let mut values = vec![vec![None; names.len()]; names.len()];
     for i in 0..numeric_cols.len() {
         for j in 0..numeric_cols.len() {
-            values[i][j] = pearson(
-                &numeric_pairs(table, numeric_cols[i].0, numeric_cols[j].0),
-            );
+            values[i][j] = pearson(&numeric_pairs(table, numeric_cols[i].0, numeric_cols[j].0));
         }
     }
     CorrelationMatrix {
@@ -254,7 +259,7 @@ pub fn distribution_table(table: &Table, column: &str) -> Result<Distribution> {
             .into_iter()
             .map(|(value, count)| CategoryCount { value, count })
             .collect();
-        categories.sort_by(|a, b| b.count.cmp(&a.count));
+        categories.sort_by_key(|category| std::cmp::Reverse(category.count));
         categories.truncate(20);
         Ok(Distribution {
             column: column.into(),
@@ -321,7 +326,11 @@ pub fn outlier_table(table: &Table, column: Option<&str>) -> Vec<OutlierHit> {
             }
         }
     }
-    hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     hits.truncate(200);
     hits
 }
@@ -330,7 +339,11 @@ pub fn psi(baseline: &[f64], current: &[f64], bins: usize) -> f64 {
     if baseline.is_empty() || current.is_empty() {
         return 0.0;
     }
-    let min = baseline.iter().chain(current.iter()).cloned().fold(f64::INFINITY, f64::min);
+    let min = baseline
+        .iter()
+        .chain(current.iter())
+        .cloned()
+        .fold(f64::INFINITY, f64::min);
     let max = baseline
         .iter()
         .chain(current.iter())
@@ -583,7 +596,7 @@ fn numeric_stats(values: &[f64]) -> Option<NumStats> {
         q1: percentile(&sorted, 0.25),
         median: percentile(&sorted, 0.5),
         q3: percentile(&sorted, 0.75),
-        max: *sorted.last().unwrap(),
+        max: sorted[sorted.len() - 1],
     })
 }
 

@@ -60,10 +60,7 @@ fn write_template(path: &Path, language: &str, template: &str) -> Result<()> {
         "r" => fs::write(path.join("train.R"), "print('treino em R')\n")?,
         "julia" => fs::write(path.join("train.jl"), "println(\"treino em Julia\")\n")?,
         _ => {
-            fs::write(
-                path.join("train.py"),
-                "print('treino inicial')\n",
-            )?;
+            fs::write(path.join("train.py"), "print('treino inicial')\n")?;
             if template == "classification" {
                 fs::write(
                     path.join("notebooks").join("explore.ipynb"),
@@ -121,4 +118,26 @@ fn slugify(name: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugify_normalizes_project_names() {
+        assert_eq!(slugify("Iris Classifier"), "iris-classifier");
+        assert_eq!(slugify("  Modelo 2  "), "modelo-2");
+        assert_eq!(slugify("***"), "");
+    }
+
+    #[test]
+    fn detect_language_from_train_files() {
+        let dir = std::env::temp_dir().join(format!("stillk-lang-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("train.R"), "print(1)\n").unwrap();
+        assert_eq!(detect_language(&dir), "r");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

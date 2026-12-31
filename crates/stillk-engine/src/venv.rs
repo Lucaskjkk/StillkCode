@@ -87,7 +87,10 @@ pub fn install(root: &Path, packages: &[String]) -> Result<VenvInfo> {
     let python = python_bin(root);
     let mut args = vec!["-m".into(), "pip".into(), "install".into()];
     args.extend(packages.iter().cloned());
-    let output = Command::new(&python).args(&args).current_dir(root).output()?;
+    let output = Command::new(&python)
+        .args(&args)
+        .current_dir(root)
+        .output()?;
     if !output.status.success() {
         return Err(EngineError::msg(format!(
             "pip falhou: {}",
@@ -117,5 +120,27 @@ pub fn resolve_python(root: &Path) -> PathBuf {
         venv
     } else {
         PathBuf::from(system_python())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsafe_package_names() {
+        let dir = std::env::temp_dir().join(format!("stillk-venv-{}", std::process::id()));
+        let err = install(&dir, &["pandas; rm -rf /".into()]).unwrap_err();
+        assert!(err.to_string().contains("inválido") || err.to_string().contains("pacote"));
+    }
+
+    #[test]
+    fn python_bin_matches_the_platform() {
+        let path = python_bin(Path::new("project"));
+        if cfg!(windows) {
+            assert!(path.ends_with("Scripts/python.exe") || path.ends_with("Scripts\\python.exe"));
+        } else {
+            assert!(path.ends_with("bin/python"));
+        }
     }
 }
