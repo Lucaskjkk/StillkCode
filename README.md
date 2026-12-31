@@ -65,6 +65,10 @@ cd web && npm run dev
 
 O cliente de tracking está em `sdk/python/stillk.py`.
 
+## Caminhos do workspace
+
+A API de arquivos, datasets, notebooks e artefatos resolve caminhos em relação à pasta do projeto aberto. Uma barra inicial é removida: `/data/iris.csv` aponta para `data/iris.csv` dentro do workspace. Caminhos com `..`, letra de unidade (`C:/...`) ou UNC continuam recusados, para o motor não sair do projeto.
+
 ## Testes
 
 ```bash
