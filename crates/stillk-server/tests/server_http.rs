@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use stillk_server::{bind, ServerConfig};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
 
 static HOME_LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -94,6 +96,32 @@ async fn get_json(addr: std::net::SocketAddr, path: &str) -> (reqwest::StatusCod
     (status, body)
 }
 
+async fn collect_until(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    output: &mut String,
+    needle: &str,
+    timeout: Duration,
+) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline && !output.contains(needle) {
+        match tokio::time::timeout(Duration::from_millis(400), socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                output.push_str(&text);
+                if text.contains("\u{1b}[6n") {
+                    let _ = socket.send(Message::Text("\u{1b}[1;1R".into())).await;
+                }
+            }
+            Ok(Some(Ok(Message::Binary(bytes)))) => {
+                output.push_str(&String::from_utf8_lossy(&bytes))
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
+            _ => {}
+        }
+    }
+}
+
 #[tokio::test]
 async fn missing_resources_return_404_bodies() {
     let server = boot().await;
@@ -119,4 +147,46 @@ async fn missing_resources_return_404_bodies() {
     let health = get_json(server.addr, "/api/health").await;
     assert_eq!(health.0, reqwest::StatusCode::OK);
     assert_eq!(health.1["ok"], true);
+}
+
+#[tokio::test]
+async fn terminal_websocket_applies_resize_on_a_live_pty() {
+    let server = boot().await;
+    let url = format!("ws://{}/api/terminal", server.addr);
+    let (mut socket, _) = tokio::time::timeout(
+        Duration::from_secs(8),
+        tokio_tungstenite::connect_async(&url),
+    )
+    .await
+    .expect("terminal websocket timed out")
+    .expect("terminal websocket");
+
+    let mut output = String::new();
+    collect_until(&mut socket, &mut output, ">", Duration::from_secs(8)).await;
+
+    socket
+        .send(Message::Text(
+            r#"{"type":"resize","cols":96,"rows":28}"#.into(),
+        ))
+        .await
+        .expect("resize");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let command = if cfg!(windows) {
+        "python -c \"import shutil; s=shutil.get_terminal_size(); print('SIZE', s.columns, s.lines)\"\r"
+    } else {
+        "python3 -c \"import shutil; s=shutil.get_terminal_size(); print('SIZE', s.columns, s.lines)\"\n"
+    };
+    socket
+        .send(Message::Text(command.into()))
+        .await
+        .expect("size command");
+
+    collect_until(&mut socket, &mut output, "SIZE 96", Duration::from_secs(12)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close(None)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        output.contains("SIZE 96 28") || output.contains("SIZE 96  28"),
+        "terminal output: {output:?}"
+    );
 }
