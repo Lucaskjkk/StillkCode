@@ -1036,8 +1036,9 @@ td, th { font-variant-numeric: tabular-nums; }
   max-width: 100%;
 }
 .deploy-list { margin-top: var(--space-3); }
-.model-actions { white-space: nowrap; }
-.model-actions .ghost { margin-right: 4px; }
+.model-actions { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; }
+.model-actions .ghost { margin-right: 0; }
+.model-actions .ghost:disabled { opacity: 0.55; cursor: default; }
 td.null { color: var(--warning); }
 .chart { width: 100%; height: 180px; }
 .chart.tall { height: 280px; }
