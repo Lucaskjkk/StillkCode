@@ -649,7 +649,36 @@ impl Store {
         Ok(experiment)
     }
 
+    fn require_experiment(&self, experiment_id: &str) -> Result<()> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM experiments WHERE id = ?1",
+                params![experiment_id],
+                |_| Ok(1),
+            )
+            .optional()?;
+        if found.is_none() {
+            return Err(EngineError::msg("experimento não encontrado"));
+        }
+        Ok(())
+    }
+
+    fn require_run(&self, run_id: &str) -> Result<()> {
+        let found: Option<i64> = self
+            .conn
+            .query_row("SELECT 1 FROM runs WHERE id = ?1", params![run_id], |_| {
+                Ok(1)
+            })
+            .optional()?;
+        if found.is_none() {
+            return Err(EngineError::msg("run não encontrado"));
+        }
+        Ok(())
+    }
+
     pub fn start_run(&self, experiment_id: &str, name: &str) -> Result<Run> {
+        self.require_experiment(experiment_id)?;
         let run = Run {
             id: new_id(),
             experiment_id: experiment_id.to_string(),
@@ -670,6 +699,7 @@ impl Store {
     }
 
     pub fn log_param(&self, run_id: &str, key: &str, value: &str) -> Result<()> {
+        self.require_run(run_id)?;
         self.conn.execute(
             "INSERT INTO params (run_id, key, value) VALUES (?1, ?2, ?3)
              ON CONFLICT(run_id, key) DO UPDATE SET value = excluded.value",
@@ -679,6 +709,7 @@ impl Store {
     }
 
     pub fn log_metric(&self, run_id: &str, key: &str, value: f64, step: i64) -> Result<()> {
+        self.require_run(run_id)?;
         self.conn.execute(
             "INSERT INTO metrics (run_id, key, value, step, logged_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![run_id, key, value, step, now()],
@@ -693,6 +724,7 @@ impl Store {
         path: &str,
         kind: &str,
     ) -> Result<Artifact> {
+        self.require_run(run_id)?;
         let artifact = Artifact {
             id: new_id(),
             run_id: run_id.to_string(),
@@ -913,6 +945,10 @@ impl Store {
         artifact_path: &str,
         notes: Option<&str>,
     ) -> Result<ModelVersion> {
+        self.get_model(model_id)?;
+        if let Some(run_id) = run_id {
+            self.require_run(run_id)?;
+        }
         let next: i64 = self.conn.query_row(
             "SELECT COALESCE(MAX(version), 0) + 1 FROM model_versions WHERE model_id = ?1",
             params![model_id],
@@ -1097,10 +1133,13 @@ impl Store {
     }
 
     pub fn finish_pipeline_run(&self, id: &str, status: &str, log: &str) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE pipeline_runs SET status = ?1, log = ?2, finished_at = ?3 WHERE id = ?4",
             params![status, log, now(), id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("execução de pipeline não encontrada"));
+        }
         Ok(())
     }
 
@@ -1149,6 +1188,10 @@ impl Store {
         name: &str,
         endpoint: &str,
     ) -> Result<Deployment> {
+        let model = self.get_model(model_id)?;
+        if !model.versions.iter().any(|item| item.version == version) {
+            return Err(EngineError::msg("versão não encontrada"));
+        }
         let deployment = Deployment {
             id: new_id(),
             model_id: model_id.to_string(),
@@ -2072,5 +2115,58 @@ mod tests {
         assert_eq!(runs[0].status, "completed");
         assert_eq!(runs[0].log, "perfil ok");
         assert!(store.get_pipeline("missing").is_err());
+        assert!(store.finish_pipeline_run("missing", "failed", "").is_err());
+    }
+
+    #[test]
+    fn rejects_tracking_writes_for_missing_records() {
+        let (dir, store) = temp_store("missing-writes");
+        let experiment = store.create_experiment("baseline", None).unwrap();
+        let run = store.start_run(&experiment.id, "run-a").unwrap();
+        let model = store.create_model("iris-logreg", "classification").unwrap();
+        store
+            .register_version(
+                &model.id,
+                Some(&run.id),
+                &json!({"accuracy": 0.9}),
+                "artifacts/model.json",
+                None,
+            )
+            .unwrap();
+
+        let missing_experiment = store.start_run("missing", "run-b").unwrap_err();
+        let missing_param = store.log_param("missing", "lr", "0.1").unwrap_err();
+        let missing_metric = store.log_metric("missing", "accuracy", 0.9, 1).unwrap_err();
+        let missing_artifact = store
+            .log_artifact("missing", "model", "artifacts/model.json", "file")
+            .unwrap_err();
+        let missing_model = store
+            .register_version("missing", None, &json!({}), "artifacts/model.json", None)
+            .unwrap_err();
+        let missing_run = store
+            .register_version(
+                &model.id,
+                Some("missing"),
+                &json!({}),
+                "artifacts/model.json",
+                None,
+            )
+            .unwrap_err();
+        let missing_deploy = store
+            .create_deployment("missing", 1, "api", "/api/infer")
+            .unwrap_err();
+        let missing_version = store
+            .create_deployment(&model.id, 99, "api", "/api/infer")
+            .unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(missing_experiment.to_string().contains("experimento"));
+        assert!(missing_param.to_string().contains("run"));
+        assert!(missing_metric.to_string().contains("run"));
+        assert!(missing_artifact.to_string().contains("run"));
+        assert!(missing_model.to_string().contains("modelo"));
+        assert!(missing_run.to_string().contains("run"));
+        assert!(missing_deploy.to_string().contains("modelo"));
+        assert!(missing_version.to_string().contains("versão"));
     }
 }
