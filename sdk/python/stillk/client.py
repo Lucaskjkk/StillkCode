@@ -35,6 +35,10 @@ class Stillk:
     def _post(self, path: str, payload: dict) -> dict:
         return self._request("POST", path, payload)
 
+    def _run_path(self, run_id: str, suffix: str) -> str:
+        encoded = urllib.parse.quote(run_id, safe="")
+        return f"/api/runs/{encoded}/{suffix}"
+
     def experiments(self) -> list:
         return self._request("GET", "/api/experiments")
 
@@ -52,10 +56,10 @@ class Stillk:
         return self._post("/api/runs", {"experiment_id": experiment_id, "name": name})
 
     def log_params(self, run_id: str, params: dict) -> dict:
-        return self._post(f"/api/runs/{run_id}/params", params)
+        return self._post(self._run_path(run_id, "params"), params)
 
     def log_metric(self, run_id: str, key: str, value: float, step: int = 0) -> dict:
-        return self._post(f"/api/runs/{run_id}/metrics", {"key": key, "value": value, "step": step})
+        return self._post(self._run_path(run_id, "metrics"), {"key": key, "value": value, "step": step})
 
     def finish(self, run_id: str, status: str = "completed") -> dict:
-        return self._post(f"/api/runs/{run_id}/finish", {"status": status})
+        return self._post(self._run_path(run_id, "finish"), {"status": status})
