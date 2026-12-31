@@ -32,6 +32,29 @@ fn sample_workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier")
 }
 
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &dest);
+        } else {
+            std::fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
+fn copy_sample_workspace(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "stillk-http-workspace-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&sample_workspace(), &dir);
+    dir
+}
+
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -162,6 +185,7 @@ async fn missing_resources_return_404_bodies() {
         "/api/chats/missing-chat",
         "/api/agents/missing-agent",
         "/api/notebooks/load?path=notebooks/missing.ipynb",
+        "/api/datasets/preview?path=data/missing.csv",
     ];
     for path in cases {
         let (status, body) = get_json(server.addr, path).await;
@@ -204,6 +228,41 @@ async fn missing_resources_return_404_bodies() {
         .as_str()
         .unwrap_or("")
         .contains("agente não encontrado"));
+}
+
+#[tokio::test]
+async fn notebook_run_and_dataset_preview_work_over_http() {
+    let workspace = copy_sample_workspace("notebook-dataset");
+    let server = boot_with(workspace).await;
+
+    let preview = get_json(server.addr, "/api/datasets/preview?path=data/iris.csv").await;
+    assert_eq!(preview.0, reqwest::StatusCode::OK);
+    let columns = preview.1["columns"].as_array().cloned().unwrap_or_default();
+    assert!(columns
+        .iter()
+        .any(|column| column.as_str() == Some("sepal_length")));
+    assert!(preview.1["rows"]
+        .as_array()
+        .map(|rows| !rows.is_empty())
+        .unwrap_or(false));
+
+    let run = post_json(
+        server.addr,
+        "/api/notebooks/run",
+        serde_json::json!({ "path": "notebooks/explore.ipynb", "index": 1 }),
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(
+        run.0,
+        reqwest::StatusCode::OK,
+        "notebook run body: {}",
+        run.1
+    );
+    assert_eq!(run.1["ok"], true, "stderr: {}", run.1["stderr"]);
+    let stdout = run.1["stdout"].as_str().unwrap_or("");
+    assert!(stdout.contains("linhas 150"), "stdout: {stdout}");
+    assert!(stdout.contains("petal_width"), "stdout: {stdout}");
 }
 
 #[tokio::test]
