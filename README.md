@@ -65,6 +65,19 @@ cd web && npm run dev
 
 O cliente de tracking está em `sdk/python/stillk.py`.
 
+```python
+import sys
+sys.path.append("sdk/python")
+from stillk import Stillk
+
+client = Stillk()
+print(client.experiments())          # lista experimentos
+print(client.runs())                 # lista todos os runs
+print(client.runs(experiment_id))    # lista os runs de um experimento
+```
+
+Além desses helpers de listagem, o cliente cria experimentos, inicia runs, registra parâmetros e métricas e finaliza o run.
+
 ## Caminhos do workspace
 
 A API de arquivos, datasets, notebooks e artefatos resolve caminhos em relação à pasta do projeto aberto. Uma barra inicial é removida: `/data/iris.csv` aponta para `data/iris.csv` dentro do workspace. Caminhos com `..`, letra de unidade (`C:/...`) ou UNC continuam recusados, para o motor não sair do projeto.
@@ -73,7 +86,7 @@ A API de arquivos, datasets, notebooks e artefatos resolve caminhos em relação
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy -p stillk-engine -p stillk-server --all-targets
+cargo clippy -p stillk-engine -p stillk-server --all-targets -- -D warnings
 cargo test -p stillk-engine -p stillk-server
 npm --prefix web run build
 ```
