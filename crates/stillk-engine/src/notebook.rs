@@ -180,10 +180,32 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn sample_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier")
+    }
+
+    fn copy_sample_workspace(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-notebook-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::create_dir_all(dir.join("notebooks")).unwrap();
+        let root = sample_root();
+        std::fs::copy(root.join("data").join("iris.csv"), dir.join("data").join("iris.csv"))
+            .unwrap();
+        std::fs::copy(
+            root.join("notebooks").join("explore.ipynb"),
+            dir.join("notebooks").join("explore.ipynb"),
+        )
+        .unwrap();
+        dir
+    }
+
     #[test]
     fn loads_the_sample_notebook() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier");
-        let notebook = load(&root, "notebooks/explore.ipynb").unwrap();
+        let notebook = load(&sample_root(), "notebooks/explore.ipynb").unwrap();
         assert_eq!(notebook.cells.len(), 2);
         assert_eq!(notebook.cells[0].cell_type, "markdown");
         assert!(notebook.cells[1].source.contains("iris.csv"));
@@ -191,5 +213,29 @@ mod tests {
             .outputs
             .iter()
             .any(|line| line.contains("150")));
+    }
+
+    #[test]
+    fn runs_the_sample_notebook_cell() {
+        let dir = copy_sample_workspace("run-cell");
+        let result = run_cell(&dir, "notebooks/explore.ipynb", 1).unwrap();
+        let notebook = load(&dir, "notebooks/explore.ipynb").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.ok, "stderr: {}", result.stderr);
+        assert!(result.stdout.contains("linhas 150"));
+        assert!(result.stdout.contains("petal_width"));
+        assert!(notebook.cells[1]
+            .outputs
+            .iter()
+            .any(|line| line.contains("150")));
+    }
+
+    #[test]
+    fn markdown_cells_return_their_source() {
+        let dir = copy_sample_workspace("markdown");
+        let result = run_cell(&dir, "notebooks/explore.ipynb", 0).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.ok);
+        assert!(result.stdout.contains("Exploração do iris"));
     }
 }
