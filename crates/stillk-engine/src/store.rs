@@ -1920,10 +1920,14 @@ impl Store {
              FROM agents ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], map_agent)?;
-        Ok(rows
-            .filter_map(|row| row.ok())
-            .filter(|agent| crate::paths::same_path(&agent.project_path, project_path))
-            .collect())
+        let mut agents = Vec::new();
+        for row in rows {
+            let agent = row?;
+            if crate::paths::same_path(&agent.project_path, project_path) {
+                agents.push(agent);
+            }
+        }
+        Ok(agents)
     }
 
     pub fn get_agent(&self, id: &str) -> Result<AgentRun> {
@@ -1934,7 +1938,8 @@ impl Store {
                 params![id],
                 map_agent,
             )
-            .map_err(|_| EngineError::msg("agente não encontrado"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("agente não encontrado"))
     }
 
     pub fn finish_agent(
