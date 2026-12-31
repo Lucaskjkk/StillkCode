@@ -63,7 +63,7 @@ cargo run -p stillk-server -- --workspace samples/iris-classifier
 cd web && npm run dev
 ```
 
-O cliente de tracking está em `sdk/python/stillk.py`.
+O cliente de tracking está em `sdk/python/stillk`.
 
 ```python
 import sys
@@ -78,7 +78,7 @@ print(client.runs(experiment_id))    # lista os runs de um experimento
 
 Além desses helpers de listagem, o cliente cria experimentos, inicia runs, registra parâmetros e métricas e finaliza o run.
 
-No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`.
+No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão.
 
 ## Caminhos do workspace
 

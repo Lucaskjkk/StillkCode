@@ -114,6 +114,12 @@ class StillkClientTests(unittest.TestCase):
             self.client.finish("missing")
         self.assertIn("run não encontrado", str(raised.exception))
 
+    def test_encodes_run_id_path_segments(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.client.finish("run 1/a")
+        paths = [item[1] for item in MockStillkHandler.requests]
+        self.assertIn("/api/runs/run%201%2Fa/finish", paths)
+
 
 if __name__ == "__main__":
     unittest.main()

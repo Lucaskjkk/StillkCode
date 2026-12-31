@@ -13,6 +13,7 @@ static HOME_LOCK: Mutex<()> = Mutex::const_new(());
 struct TestServer {
     addr: std::net::SocketAddr,
     home: PathBuf,
+    workspace: PathBuf,
     task: JoinHandle<()>,
     _guard: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -21,11 +22,37 @@ impl Drop for TestServer {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_dir_all(&self.home);
+        if self.workspace != sample_workspace() {
+            let _ = std::fs::remove_dir_all(&self.workspace);
+        }
     }
 }
 
 fn sample_workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/iris-classifier")
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &dest);
+        } else {
+            std::fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
+fn copy_sample_workspace(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "stillk-http-workspace-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&sample_workspace(), &dir);
+    dir
 }
 
 fn client() -> reqwest::Client {
@@ -36,6 +63,10 @@ fn client() -> reqwest::Client {
 }
 
 async fn boot() -> TestServer {
+    boot_with(sample_workspace()).await
+}
+
+async fn boot_with(workspace: PathBuf) -> TestServer {
     let guard = HOME_LOCK.lock().await;
     let home = std::env::temp_dir().join(format!(
         "stillk-http-{}-{}",
@@ -52,7 +83,7 @@ async fn boot() -> TestServer {
     let bound = bind(ServerConfig {
         host: "127.0.0.1".into(),
         port: 0,
-        workspace: Some(sample_workspace()),
+        workspace: Some(workspace.clone()),
         web: None,
     })
     .await
@@ -75,6 +106,7 @@ async fn boot() -> TestServer {
             return TestServer {
                 addr,
                 home,
+                workspace,
                 task,
                 _guard: guard,
             };
@@ -88,6 +120,27 @@ async fn boot() -> TestServer {
 async fn get_json(addr: std::net::SocketAddr, path: &str) -> (reqwest::StatusCode, Value) {
     let response = client()
         .get(format!("http://{addr}{path}"))
+        .send()
+        .await
+        .expect("request");
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+async fn post_json(
+    addr: std::net::SocketAddr,
+    path: &str,
+    payload: Value,
+    timeout: Duration,
+) -> (reqwest::StatusCode, Value) {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .expect("http client");
+    let response = client
+        .post(format!("http://{addr}{path}"))
+        .json(&payload)
         .send()
         .await
         .expect("request");
@@ -130,7 +183,9 @@ async fn missing_resources_return_404_bodies() {
         "/api/files/read?path=missing.txt",
         "/api/models/missing-model",
         "/api/chats/missing-chat",
+        "/api/agents/missing-agent",
         "/api/notebooks/load?path=notebooks/missing.ipynb",
+        "/api/datasets/preview?path=data/missing.csv",
     ];
     for path in cases {
         let (status, body) = get_json(server.addr, path).await;
@@ -147,6 +202,67 @@ async fn missing_resources_return_404_bodies() {
     let health = get_json(server.addr, "/api/health").await;
     assert_eq!(health.0, reqwest::StatusCode::OK);
     assert_eq!(health.1["ok"], true);
+
+    let missing_branch = post_json(
+        server.addr,
+        "/api/chats/missing-chat/branch",
+        serde_json::json!({ "branch": "exp" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_branch.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_branch.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("chat não encontrado"));
+
+    let missing_finish = post_json(
+        server.addr,
+        "/api/agents/missing-agent/finish",
+        serde_json::json!({ "status": "done" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_finish.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_finish.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("agente não encontrado"));
+}
+
+#[tokio::test]
+async fn notebook_run_and_dataset_preview_work_over_http() {
+    let workspace = copy_sample_workspace("notebook-dataset");
+    let server = boot_with(workspace).await;
+
+    let preview = get_json(server.addr, "/api/datasets/preview?path=data/iris.csv").await;
+    assert_eq!(preview.0, reqwest::StatusCode::OK);
+    let columns = preview.1["columns"].as_array().cloned().unwrap_or_default();
+    assert!(columns
+        .iter()
+        .any(|column| column.as_str() == Some("sepal_length")));
+    assert!(preview.1["rows"]
+        .as_array()
+        .map(|rows| !rows.is_empty())
+        .unwrap_or(false));
+
+    let run = post_json(
+        server.addr,
+        "/api/notebooks/run",
+        serde_json::json!({ "path": "notebooks/explore.ipynb", "index": 1 }),
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(
+        run.0,
+        reqwest::StatusCode::OK,
+        "notebook run body: {}",
+        run.1
+    );
+    assert_eq!(run.1["ok"], true, "stderr: {}", run.1["stderr"]);
+    let stdout = run.1["stdout"].as_str().unwrap_or("");
+    assert!(stdout.contains("linhas 150"), "stdout: {stdout}");
+    assert!(stdout.contains("petal_width"), "stdout: {stdout}");
 }
 
 #[tokio::test]

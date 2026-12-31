@@ -1404,10 +1404,13 @@ impl Store {
     }
 
     pub fn set_chat_branch(&self, id: &str, branch: &str) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE chats SET branch = ?1 WHERE id = ?2",
             params![branch, id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("chat não encontrado"));
+        }
         Ok(())
     }
 
@@ -1917,10 +1920,14 @@ impl Store {
              FROM agents ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], map_agent)?;
-        Ok(rows
-            .filter_map(|row| row.ok())
-            .filter(|agent| crate::paths::same_path(&agent.project_path, project_path))
-            .collect())
+        let mut agents = Vec::new();
+        for row in rows {
+            let agent = row?;
+            if crate::paths::same_path(&agent.project_path, project_path) {
+                agents.push(agent);
+            }
+        }
+        Ok(agents)
     }
 
     pub fn get_agent(&self, id: &str) -> Result<AgentRun> {
@@ -1931,7 +1938,8 @@ impl Store {
                 params![id],
                 map_agent,
             )
-            .map_err(|_| EngineError::msg("agente não encontrado"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("agente não encontrado"))
     }
 
     pub fn finish_agent(
@@ -1943,10 +1951,13 @@ impl Store {
         error: &str,
     ) -> Result<AgentRun> {
         let files_json = serde_json::to_string(files).unwrap_or_else(|_| "[]".into());
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE agents SET status = ?1, result = ?2, files = ?3, error = ?4, updated_at = ?5 WHERE id = ?6",
             params![status, result, files_json, error, now(), id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("agente não encontrado"));
+        }
         self.get_agent(id)
     }
 }
@@ -2066,6 +2077,8 @@ mod tests {
         assert_eq!(messages[0].role, "user");
         assert_eq!(listed[0].id, chat.id);
         assert!(store.get_chat("missing").is_err());
+        let missing_branch = store.set_chat_branch("missing", "exp").unwrap_err();
+        assert!(missing_branch.to_string().contains("chat não encontrado"));
     }
 
     #[test]
@@ -2184,5 +2197,36 @@ mod tests {
         assert!(missing_run.to_string().contains("run"));
         assert!(missing_deploy.to_string().contains("modelo"));
         assert!(missing_version.to_string().contains("versão"));
+    }
+
+    #[test]
+    fn rejects_missing_chat_branch_and_agent_finish() {
+        let (dir, store) = temp_store("missing-chat-agent");
+        let chat = store
+            .create_chat(
+                "New chat",
+                "project",
+                "lab",
+                Some("C:/work/iris"),
+                Some("main"),
+            )
+            .unwrap();
+        store.set_chat_branch(&chat.id, "exp").unwrap();
+        let agent = store
+            .create_agent("C:/work/iris", "baseline", "compare models", "lab")
+            .unwrap();
+        let finished = store
+            .finish_agent(&agent.id, "done", "ok", &[], "")
+            .unwrap();
+        let missing_chat = store.set_chat_branch("missing", "exp").unwrap_err();
+        let missing_agent = store
+            .finish_agent("missing", "done", "", &[], "")
+            .unwrap_err();
+        let loaded = store.get_chat(&chat.id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(loaded.branch.as_deref(), Some("exp"));
+        assert_eq!(finished.status, "done");
+        assert!(missing_chat.to_string().contains("chat não encontrado"));
+        assert!(missing_agent.to_string().contains("agente não encontrado"));
     }
 }

@@ -276,6 +276,21 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   useEffect(() => { refresh(); }, []);
   const model = models[0];
   const versions = model?.versions ?? [];
+  async function moveStage(modelId: string, version: number, stage: string) {
+    try {
+      await api(`/api/models/${modelId}/versions/${version}/stage`, { method: "POST", body: JSON.stringify({ stage }) });
+      await refresh();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
+  async function exportVersion(item: { id: string; name: string }, version: number) {
+    try {
+      await api(`/api/models/${item.id}/versions/${version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version}.json` }) });
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
   return (
     <section className="page">
       <div className="toolbar">
@@ -296,8 +311,18 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
                   <td className="metrics-cell" data-label={t("metrics")}>{formatMetrics(version.metrics)}</td>
                   <td data-label={t("artifact")}>{version.artifact_path}</td>
                   <td className="model-actions">
-                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/stage`, { method: "POST", body: JSON.stringify({ stage: "production" }) }); await refresh(); }}>{t("production")}</button>
-                    <button className="ghost" onClick={async () => { await api(`/api/models/${item.id}/versions/${version.version}/export`, { method: "POST", body: JSON.stringify({ dest: `artifacts/${item.name}-v${version.version}.json` }) }); }}>{t("export")}</button>
+                    {(["staging", "production", "archived"] as const).map((stage) => (
+                      <button
+                        key={stage}
+                        className="ghost"
+                        disabled={version.stage === stage}
+                        aria-pressed={version.stage === stage}
+                        onClick={() => moveStage(item.id, version.version, stage)}
+                      >
+                        {t(stage)}
+                      </button>
+                    ))}
+                    <button className="ghost" onClick={() => exportVersion(item, version.version)}>{t("export")}</button>
                   </td>
                 </tr>
               ))}
