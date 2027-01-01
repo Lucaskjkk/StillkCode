@@ -1003,6 +1003,8 @@ body.resizing-panels .termhost {
 }
 .history-event span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .history-event .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.history-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.history-event { padding: var(--space-1) 0; }
 .card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1300,8 +1302,17 @@ pre {
   font-size: 12px;
 }
 .diff-toggle:hover { background: rgb(255 255 255 / 4%); }
-.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.diff-status { font-family: var(--font-mono); font-size: 10px; color: var(--secondary-label); min-width: 14px; }
+.diff-toggle svg { flex-shrink: 0; }
+.diff-path { overflow: hidden; min-width: 0; }
+.diff-path-full,
+.diff-path-base {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-path-base { display: none; }
+.diff-status { font-family: var(--font-mono); font-size: 10px; color: var(--secondary-label); min-width: 14px; flex-shrink: 0; }
 .diff-counts { display: inline-flex; gap: 6px; font-family: var(--font-mono); font-size: 11px; }
 .diff-patch {
   margin: 0;
@@ -1522,4 +1533,6 @@ pre {
 @container rpanel (max-width: 320px) {
   .code-pane-bar { flex-wrap: wrap; }
   .code-file-chip { flex-basis: calc(100% - 40px); }
+  .diff-path-full { display: none; }
+  .diff-path-base { display: block; }
 }

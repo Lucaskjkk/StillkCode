@@ -310,7 +310,9 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       const list = await api<any[]>("/api/models");
       setModels(list);
       const wanted = preferredId ?? selectedIdRef.current;
-      const current = list.find((item) => item.id === wanted) ?? list[0];
+      const current = list.find((item) => item.id === wanted)
+        ?? list.find((item) => (item.versions ?? []).length > 0)
+        ?? list[0];
       const switched = !!preferredId && preferredId !== selectedIdRef.current;
       setSelectedId(current?.id ?? "");
       const versions = current?.versions ?? [];
@@ -354,6 +356,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
+          {item.versions.length === 0 ? <p className="muted">{t("noVersions")}</p> : (
           <TableScroll>
           <table className="model-table">
             <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
@@ -383,6 +386,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
             </tbody>
           </table>
           </TableScroll>
+          )}
         </article>
       ))}
       <article className="card">
@@ -428,7 +432,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       <article className="card">
         <h2>{t("changeHistory")}</h2>
         {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
-          <ul className="plain">{history.map((event) => (
+          <ul className="plain history-list">{history.map((event) => (
             <li key={event.id} className="history-event">
               <span>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
               {event.created_at ? <span className="muted">{formatStamp(event.created_at)}</span> : null}
