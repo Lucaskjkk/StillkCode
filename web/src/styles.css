@@ -957,6 +957,7 @@ body.resizing-panels .termhost {
 .repo-saved, .repo-list { display: grid; gap: 6px; }
 .repo-list { max-height: 240px; overflow: auto; }
 .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.card .toolbar { margin-bottom: var(--space-3); }
 .sql-form { align-items: stretch; }
 .sql-form select { flex: 0 0 auto; }
 .sql-url {

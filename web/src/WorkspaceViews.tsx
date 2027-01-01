@@ -302,15 +302,22 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   const [loaded, setLoaded] = useState(false);
   const [leftVersion, setLeftVersion] = useState<number | null>(null);
   const [rightVersion, setRightVersion] = useState<number | null>(null);
-  async function refresh() {
+  const [selectedId, setSelectedId] = useState("");
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  async function refresh(preferredId?: string) {
     try {
       const list = await api<any[]>("/api/models");
       setModels(list);
-      const versions = list[0]?.versions ?? [];
+      const wanted = preferredId ?? selectedIdRef.current;
+      const current = list.find((item) => item.id === wanted) ?? list[0];
+      const switched = !!preferredId && preferredId !== selectedIdRef.current;
+      setSelectedId(current?.id ?? "");
+      const versions = current?.versions ?? [];
       const numbers = versions.map((item: { version: number }) => item.version);
-      setLeftVersion((current) => (current != null && numbers.includes(current) ? current : (numbers[0] ?? null)));
-      setRightVersion((current) => (current != null && numbers.includes(current) ? current : (numbers[1] ?? numbers[0] ?? null)));
-      if (list[0]) setHistory(await api(`/api/models/${list[0].id}/history`));
+      setLeftVersion((value) => (!switched && value != null && numbers.includes(value) ? value : (numbers[0] ?? null)));
+      setRightVersion((value) => (!switched && value != null && numbers.includes(value) ? value : (numbers[1] ?? numbers[0] ?? null)));
+      if (current) setHistory(await api(`/api/models/${current.id}/history`));
       else setHistory([]);
     } catch (err) {
       onError((err as Error).message);
@@ -319,7 +326,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
     }
   }
   useEffect(() => { refresh(); }, []);
-  const model = models[0];
+  const model = models.find((item) => item.id === selectedId) ?? models[0];
   const versions = model?.versions ?? [];
   const left = versions.find((item: { version: number }) => item.version === leftVersion) ?? versions[0];
   const right = versions.find((item: { version: number }) => item.version === rightVersion) ?? versions[1] ?? versions[0];
@@ -380,6 +387,13 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       ))}
       <article className="card">
         <h2>{t("compareVersions")}</h2>
+        {models.length > 1 ? (
+          <div className="toolbar">
+            {models.map((item) => (
+              <button key={item.id} className={`chip ${item.id === model?.id ? "on" : ""}`} onClick={() => refresh(item.id)}>{item.name}</button>
+            ))}
+          </div>
+        ) : null}
         {loaded && versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : versions.length === 0 ? null : (
           <>
             <div className="compare-picks">
