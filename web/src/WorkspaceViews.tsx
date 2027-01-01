@@ -12,6 +12,17 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
+function formatCompareMetrics(metrics: unknown) {
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return "{\n}";
+  const entries = Object.entries(metrics as Record<string, unknown>);
+  if (entries.length === 0) return "{\n}";
+  const lines = entries.map(([key, value]) => {
+    const rendered = typeof value === "number" ? value.toFixed(3) : JSON.stringify(value);
+    return `  ${JSON.stringify(key)}: ${rendered}`;
+  });
+  return `{\n${lines.join(",\n")}\n}`;
+}
+
 function numericColumn(table: Table, index: number) {
   return table.rows.some((row) => {
     const cell = row[index];
@@ -334,8 +345,8 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       <article className="card">
         <h2>{t("compareVersions")}</h2>
         <div className="grid2">
-          <pre>{JSON.stringify(versions[0]?.metrics ?? {}, null, 2)}</pre>
-          <pre>{JSON.stringify(versions[1]?.metrics ?? versions[0]?.metrics ?? {}, null, 2)}</pre>
+          <pre>{formatCompareMetrics(versions[0]?.metrics ?? {})}</pre>
+          <pre>{formatCompareMetrics(versions[1]?.metrics ?? versions[0]?.metrics ?? {})}</pre>
         </div>
       </article>
       <article className="card">
