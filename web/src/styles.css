@@ -1299,7 +1299,7 @@ pre {
   font-size: 12px;
 }
 .diff-toggle:hover { background: rgb(255 255 255 / 4%); }
-.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-status { font-family: var(--font-mono); font-size: 10px; color: var(--secondary-label); min-width: 14px; }
 .diff-counts { display: inline-flex; gap: 6px; font-family: var(--font-mono); font-size: 11px; }
 .diff-patch {
