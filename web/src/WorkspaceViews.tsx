@@ -12,6 +12,19 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
+function formatStamp(value: unknown) {
+  if (typeof value !== "string" || !value) return "";
+  return value.replace("T", " ").slice(0, 16);
+}
+
+function historyAction(action: string, t: (key: "historyCreate" | "historyRegister" | "historyStage" | "historyDeploy") => string) {
+  if (action === "create") return t("historyCreate");
+  if (action === "register") return t("historyRegister");
+  if (action === "stage") return t("historyStage");
+  if (action === "deploy") return t("historyDeploy");
+  return action;
+}
+
 function formatCompareMetrics(metrics: unknown) {
   if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return "{\n}";
   const entries = Object.entries(metrics as Record<string, unknown>);
@@ -400,7 +413,12 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       <article className="card">
         <h2>{t("changeHistory")}</h2>
         {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
-          <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+          <ul className="plain">{history.map((event) => (
+            <li key={event.id} className="history-event">
+              <span>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
+              {event.created_at ? <span className="muted">{formatStamp(event.created_at)}</span> : null}
+            </li>
+          ))}</ul>
         )}
       </article>
     </section>

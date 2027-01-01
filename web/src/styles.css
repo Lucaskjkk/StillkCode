@@ -993,6 +993,15 @@ body.resizing-panels .termhost {
   min-width: 0;
 }
 .compare-picks select { min-width: 120px; }
+.history-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.history-event span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.history-event .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
