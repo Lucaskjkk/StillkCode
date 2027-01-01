@@ -443,6 +443,7 @@ export default function App() {
   function showView(next: View) {
     setView(next);
     setError("");
+    if (window.innerWidth < DOCK_MIN) setSidebar(false);
   }
 
   async function ensureChat() {
