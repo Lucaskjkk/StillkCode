@@ -302,8 +302,8 @@ body.resizing-panels .termhost {
   text-decoration: none;
 }
 .activity-row span { display: grid; gap: 2px; min-width: 0; }
-.activity-row strong { font-size: 13px; font-weight: 600; }
-.activity-row small { color: var(--muted-foreground); }
+.activity-row strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-row small { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .stage { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: #000; grid-column: 2; container: stage / inline-size; }
 .topbar {

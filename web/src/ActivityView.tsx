@@ -3,6 +3,10 @@ import { api } from "./api";
 import { translateError, useI18n } from "./i18n";
 import { RepoLogo } from "./logos";
 
+function formatStamp(value: string) {
+  return value.replace("T", " ").slice(0, 16);
+}
+
 type RepoActivity = {
   id: string;
   title: string;
@@ -74,7 +78,7 @@ export default function ActivityView({
             <RepoLogo kind={item.kind || "github"} />
             <span>
               <strong>{item.title}</strong>
-              <small>{item.repo || item.host} · #{item.number} · {item.state}{item.author ? ` · ${item.author}` : ""}</small>
+              <small>{item.repo || item.host} · #{item.number} · {item.state}{item.author ? ` · ${item.author}` : ""}{item.updated_at ? ` · ${formatStamp(item.updated_at)}` : ""}</small>
             </span>
           </a>
         ))}
