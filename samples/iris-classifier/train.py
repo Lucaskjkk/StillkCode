@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -17,6 +18,30 @@ ARTIFACT = ROOT / "artifacts" / "model.json"
 FEATURES = ["sepal_length", "sepal_width", "petal_length", "petal_width"]
 TARGET = "species"
 BASE = os.environ.get("STILLK_URL", "http://127.0.0.1:7420")
+
+
+def load_stillk():
+    try:
+        from stillk import Stillk
+        return Stillk
+    except ImportError:
+        pass
+    candidates = []
+    env_sdk = os.environ.get("STILLK_SDK")
+    if env_sdk:
+        candidates.append(Path(env_sdk))
+    if len(ROOT.parents) > 1:
+        candidates.append(ROOT.parents[1] / "sdk" / "python")
+    candidates.append(ROOT / "sdk" / "python")
+    for candidate in candidates:
+        if (candidate / "stillk" / "client.py").is_file():
+            sys.path.insert(0, str(candidate))
+            try:
+                from stillk import Stillk
+                return Stillk
+            except ImportError:
+                continue
+    return None
 
 
 def post(path: str, payload: dict) -> dict:
@@ -161,35 +186,58 @@ def main() -> None:
     ARTIFACT.write_text(json.dumps(model, indent=2), encoding="utf-8")
 
     try:
-        experiment = post("/api/experiments", {"name": "iris-live"})
-        run = post("/api/runs", {"experiment_id": experiment["id"], "name": "softmax-live"})
-        post(f"/api/runs/{run['id']}/params", {"lr": "0.15", "epochs": "40", "features": ",".join(FEATURES)})
-        for point in history:
-            post(f"/api/runs/{run['id']}/metrics", {"key": "loss", "value": point["loss"], "step": point["step"]})
-            post(
-                f"/api/runs/{run['id']}/metrics",
-                {"key": "accuracy", "value": point["accuracy"], "step": point["step"]},
+        Stillk = load_stillk()
+        if Stillk is not None:
+            client = Stillk(BASE)
+            experiment = client.experiment("iris-live")
+            run = client.start_run(experiment["id"], "softmax-live")
+            client.log_params(run["id"], {"lr": "0.15", "epochs": "40", "features": ",".join(FEATURES)})
+            for point in history:
+                client.log_metric(run["id"], "loss", point["loss"], point["step"])
+                client.log_metric(run["id"], "accuracy", point["accuracy"], point["step"])
+            client.log_artifact(run["id"], "model.json", "artifacts/model.json", "model")
+            client.finish(run["id"], notes=f"test_accuracy={accuracy:.3f}")
+            models = client.models()
+            model_id = next((item["id"] for item in models if item["name"] == "iris-logreg"), None)
+            if model_id is None:
+                model_id = client.model("iris-logreg", "classification")["id"]
+            client.register_version(
+                model_id,
+                "artifacts/model.json",
+                {"accuracy": accuracy, "loss": history[-1]["loss"]},
+                run_id=run["id"],
+                notes="treino ao vivo",
             )
-        post(
-            f"/api/runs/{run['id']}/artifacts",
-            {"name": "model.json", "path": "artifacts/model.json", "kind": "model"},
-        )
-        post(f"/api/runs/{run['id']}/finish", {"status": "completed", "notes": f"test_accuracy={accuracy:.3f}"})
-        models = json.loads(urllib.request.urlopen(BASE + "/api/models", timeout=10).read().decode("utf-8"))
-        model_id = next((item["id"] for item in models if item["name"] == "iris-logreg"), None)
-        if model_id is None:
-            created = post("/api/models", {"name": "iris-logreg", "task": "classification"})
-            model_id = created["id"]
-        post(
-            f"/api/models/{model_id}/versions",
-            {
-                "run_id": run["id"],
-                "artifact_path": "artifacts/model.json",
-                "metrics": {"accuracy": accuracy, "loss": history[-1]["loss"]},
-                "notes": "treino ao vivo",
-            },
-        )
-    except (urllib.error.URLError, TimeoutError, KeyError) as err:
+        else:
+            experiment = post("/api/experiments", {"name": "iris-live"})
+            run = post("/api/runs", {"experiment_id": experiment["id"], "name": "softmax-live"})
+            post(f"/api/runs/{run['id']}/params", {"lr": "0.15", "epochs": "40", "features": ",".join(FEATURES)})
+            for point in history:
+                post(f"/api/runs/{run['id']}/metrics", {"key": "loss", "value": point["loss"], "step": point["step"]})
+                post(
+                    f"/api/runs/{run['id']}/metrics",
+                    {"key": "accuracy", "value": point["accuracy"], "step": point["step"]},
+                )
+            post(
+                f"/api/runs/{run['id']}/artifacts",
+                {"name": "model.json", "path": "artifacts/model.json", "kind": "model"},
+            )
+            post(f"/api/runs/{run['id']}/finish", {"status": "completed", "notes": f"test_accuracy={accuracy:.3f}"})
+            models = json.loads(urllib.request.urlopen(BASE + "/api/models", timeout=10).read().decode("utf-8"))
+            model_id = next((item["id"] for item in models if item["name"] == "iris-logreg"), None)
+            if model_id is None:
+                created = post("/api/models", {"name": "iris-logreg", "task": "classification"})
+                model_id = created["id"]
+            post(
+                f"/api/models/{model_id}/versions",
+                {
+                    "run_id": run["id"],
+                    "artifact_path": "artifacts/model.json",
+                    "metrics": {"accuracy": accuracy, "loss": history[-1]["loss"]},
+                    "notes": "treino ao vivo",
+                },
+            )
+    except (urllib.error.URLError, TimeoutError, KeyError, RuntimeError) as err:
         print(f"tracking local apenas: {err}")
 
     print(f"treino={len(train_rows)} teste={len(test_rows)} accuracy={accuracy:.3f}")
