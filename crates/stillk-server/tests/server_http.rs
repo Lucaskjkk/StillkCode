@@ -376,6 +376,35 @@ async fn notebook_run_and_dataset_preview_work_over_http() {
 }
 
 #[tokio::test]
+async fn model_history_includes_created_at() {
+    let server = boot().await;
+    let created = post_json(
+        server.addr,
+        "/api/models",
+        serde_json::json!({ "name": "iris-logreg", "task": "classification" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        created.0,
+        reqwest::StatusCode::OK,
+        "create model: {}",
+        created.1
+    );
+    let model_id = created.1["id"].as_str().expect("model id");
+    let history = get_json(server.addr, &format!("/api/models/{model_id}/history")).await;
+    assert_eq!(history.0, reqwest::StatusCode::OK, "history: {}", history.1);
+    let events = history.1.as_array().cloned().unwrap_or_default();
+    assert!(!events.is_empty(), "history: {}", history.1);
+    let created_at = events[0]["created_at"].as_str().unwrap_or("");
+    assert!(
+        created_at.contains('T'),
+        "history event missing timestamp: {}",
+        history.1
+    );
+}
+
+#[tokio::test]
 async fn terminal_websocket_applies_resize_on_a_live_pty() {
     let server = boot().await;
     let url = format!("ws://{}/api/terminal", server.addr);

@@ -271,6 +271,7 @@ export default function App() {
     setPanelTab(next);
     setPanelMenu(false);
     setPanel(true);
+    if (!docked) setSidebar(false);
     if (next === "code") {
       setPanelPref((width) => ((width ?? PANEL_DEFAULT) <= PANEL_DEFAULT ? 520 : width));
     }
@@ -297,7 +298,16 @@ export default function App() {
         setPanelTab("diff");
       }
       setPanel(true);
+      if (!docked) setSidebar(false);
     }
+  }
+
+  function toggleSidebar() {
+    setSidebar((value) => {
+      const next = !value;
+      if (!docked && next) setPanel(false);
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -657,7 +667,7 @@ export default function App() {
       <main className="stage">
         <header className="topbar">
           <div className="crumb">
-            <button className="icon-btn" onClick={() => setSidebar((value) => !value)} title={t("sidebar")}>
+            <button className="icon-btn" onClick={toggleSidebar} title={t("sidebar")}>
               <PanelLeft size={15} />
             </button>
             <span className={`proj-ico ${mode}`}>{mode === "training" ? "TR" : mode === "dataset" ? "DS" : "PR"}</span>

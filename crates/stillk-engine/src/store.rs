@@ -2055,7 +2055,12 @@ mod tests {
     }
 
     fn temp_store(name: &str) -> (std::path::PathBuf, Store) {
-        let dir = std::env::temp_dir().join(format!("stillk-store-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-store-{}-{}-{}",
+            std::process::id(),
+            name,
+            Uuid::new_v4()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("stillk.db")).unwrap();
@@ -2270,7 +2275,7 @@ mod tests {
 
     #[test]
     fn rejects_missing_history_drift_and_provider_usage() {
-        let (dir, store) = temp_store("missing-writes");
+        let (dir, store) = temp_store("missing-history");
         let missing_history = store.model_history("missing").unwrap_err();
         let missing_drift = store
             .save_drift("missing", 0.2, &json!({"score": 0.2}))

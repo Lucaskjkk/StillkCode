@@ -12,6 +12,19 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
+function formatStamp(value: unknown) {
+  if (typeof value !== "string" || !value) return "";
+  return value.replace("T", " ").slice(0, 16);
+}
+
+function historyAction(action: string, t: (key: "historyCreate" | "historyRegister" | "historyStage" | "historyDeploy") => string) {
+  if (action === "create") return t("historyCreate");
+  if (action === "register") return t("historyRegister");
+  if (action === "stage") return t("historyStage");
+  if (action === "deploy") return t("historyDeploy");
+  return action;
+}
+
 function formatCompareMetrics(metrics: unknown) {
   if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return "{\n}";
   const entries = Object.entries(metrics as Record<string, unknown>);
@@ -96,6 +109,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
   const [engine, setEngine] = useState("postgres");
   const [url, setUrl] = useState("postgres://user:pass@localhost/db");
   const [query, setQuery] = useState("select * from iris limit 50");
+  const [loaded, setLoaded] = useState(false);
 
   async function load(path: string) {
     setSelected(path);
@@ -123,7 +137,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
     api<string[]>("/api/datasets").then((items) => {
       setDatasets(items);
       if (items[0]) load(items[0]);
-    }).catch((err: Error) => onError(err.message));
+    }).catch((err: Error) => onError(err.message)).finally(() => setLoaded(true));
   }, []);
 
   const hist = useMemo(() => (dist?.bins || []).map((bin: any) => ({ name: bin.start.toFixed(1), count: bin.count })), [dist]);
@@ -135,7 +149,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
           <button key={path} className={`chip ${selected === path ? "on" : ""}`} onClick={() => load(path)}>{path}</button>
         ))}
       </div>
-      {datasets.length === 0 ? <p className="muted">{t("noDatasets")}</p> : null}
+      {loaded && datasets.length === 0 ? <p className="muted">{t("noDatasets")}</p> : null}
       <div className="grid2">
         <article className="card"><h2>DataFrame</h2>{table ? <DataTable table={table} /> : null}</article>
         <article className="card">
@@ -286,11 +300,26 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   const [models, setModels] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
-  async function refresh() {
+  const [leftVersion, setLeftVersion] = useState<number | null>(null);
+  const [rightVersion, setRightVersion] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  async function refresh(preferredId?: string) {
     try {
       const list = await api<any[]>("/api/models");
       setModels(list);
-      if (list[0]) setHistory(await api(`/api/models/${list[0].id}/history`));
+      const wanted = preferredId ?? selectedIdRef.current;
+      const current = list.find((item) => item.id === wanted)
+        ?? list.find((item) => (item.versions ?? []).length > 0)
+        ?? list[0];
+      const switched = !!preferredId && preferredId !== selectedIdRef.current;
+      setSelectedId(current?.id ?? "");
+      const versions = current?.versions ?? [];
+      const numbers = versions.map((item: { version: number }) => item.version);
+      setLeftVersion((value) => (!switched && value != null && numbers.includes(value) ? value : (numbers[0] ?? null)));
+      setRightVersion((value) => (!switched && value != null && numbers.includes(value) ? value : (numbers[1] ?? numbers[0] ?? null)));
+      if (current) setHistory(await api(`/api/models/${current.id}/history`));
       else setHistory([]);
     } catch (err) {
       onError((err as Error).message);
@@ -299,8 +328,10 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
     }
   }
   useEffect(() => { refresh(); }, []);
-  const model = models[0];
+  const model = models.find((item) => item.id === selectedId) ?? models[0];
   const versions = model?.versions ?? [];
+  const left = versions.find((item: { version: number }) => item.version === leftVersion) ?? versions[0];
+  const right = versions.find((item: { version: number }) => item.version === rightVersion) ?? versions[1] ?? versions[0];
   async function moveStage(modelId: string, version: number, stage: string) {
     try {
       await api(`/api/models/${modelId}/versions/${version}/stage`, { method: "POST", body: JSON.stringify({ stage }) });
@@ -325,6 +356,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
+          {item.versions.length === 0 ? <p className="muted">{t("noVersions")}</p> : (
           <TableScroll>
           <table className="model-table">
             <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
@@ -354,25 +386,58 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
             </tbody>
           </table>
           </TableScroll>
+          )}
         </article>
       ))}
       <article className="card">
         <h2>{t("compareVersions")}</h2>
-        {loaded && versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : versions.length === 0 ? null : (
-          <div className="grid2">
-            {[versions[0], versions[1] ?? versions[0]].map((version, index) => (
-              <div key={version?.id ?? index} className="compare-block">
-                <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
-                <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
-              </div>
+        {models.length > 1 ? (
+          <div className="toolbar">
+            {models.map((item) => (
+              <button key={item.id} className={`chip ${item.id === model?.id ? "on" : ""}`} onClick={() => refresh(item.id)}>{item.name}</button>
             ))}
           </div>
+        ) : null}
+        {loaded && versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : versions.length === 0 ? null : (
+          <>
+            <div className="compare-picks">
+              <label>
+                {t("compareLeft")}
+                <select value={left?.version ?? ""} onChange={(event) => setLeftVersion(Number(event.target.value))}>
+                  {versions.map((version: { id: string; version: number }) => (
+                    <option key={version.id} value={version.version}>v{version.version}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {t("compareRight")}
+                <select value={right?.version ?? ""} onChange={(event) => setRightVersion(Number(event.target.value))}>
+                  {versions.map((version: { id: string; version: number }) => (
+                    <option key={version.id} value={version.version}>v{version.version}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="grid2">
+              {[left, right].map((version, index) => (
+                <div key={`${version?.id ?? "none"}-${index}`} className="compare-block">
+                  <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
+                  <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </article>
       <article className="card">
         <h2>{t("changeHistory")}</h2>
         {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
-          <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+          <ul className="plain history-list">{history.map((event) => (
+            <li key={event.id} className="history-event">
+              <span>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
+              {event.created_at ? <span className="muted">{formatStamp(event.created_at)}</span> : null}
+            </li>
+          ))}</ul>
         )}
       </article>
     </section>
@@ -388,12 +453,14 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
   const [inferOut, setInferOut] = useState("");
   const [drift, setDrift] = useState<any>(null);
   const [features, setFeatures] = useState('{"sepal_length":5.1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}');
+  const [loaded, setLoaded] = useState(false);
 
   async function refresh() {
     try {
       const [p, d, m] = await Promise.all([api<any[]>("/api/pipelines"), api<any[]>("/api/deployments"), api<any[]>("/api/models")]);
       setPipelines(p); setDeployments(d); setModels(m);
     } catch (err) { onError((err as Error).message); }
+    finally { setLoaded(true); }
   }
   useEffect(() => { refresh(); }, []);
 
@@ -402,7 +469,7 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
       <div className="grid2">
         <article className="card">
           <h2>{t("pipelines")}</h2>
-          {pipelines.length === 0 ? <p className="muted">{t("noPipelines")}</p> : null}
+          {loaded && pipelines.length === 0 ? <p className="muted">{t("noPipelines")}</p> : null}
           {pipelines.map((pipeline) => (
             <div key={pipeline.id} className="runline">
               <div><strong>{pipeline.name}</strong><div className="muted">{pipeline.schedule || "manual"}</div></div>

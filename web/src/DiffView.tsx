@@ -3,6 +3,11 @@ import { useI18n } from "./i18n";
 
 export type GitChange = { path: string; status: string; additions: number; deletions: number; patch: string };
 
+function fileBase(path: string) {
+  const parts = path.split(/[/\\]/);
+  return parts[parts.length - 1] || path;
+}
+
 export default function DiffView({
   changes,
   gitFiles,
@@ -33,7 +38,10 @@ export default function DiffView({
               <button className="diff-toggle" onClick={() => onToggle(file.path)}>
                 {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 <span className="diff-status">{file.status}</span>
-                <span className="diff-path" title={file.path}>{file.path}</span>
+                <span className="diff-path" title={file.path}>
+                  <span className="diff-path-full">{file.path}</span>
+                  <span className="diff-path-base">{fileBase(file.path)}</span>
+                </span>
               </button>
               <span className="diff-counts">
                 <span className="plus">+{file.additions}</span>

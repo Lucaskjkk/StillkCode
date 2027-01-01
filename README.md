@@ -76,9 +76,11 @@ print(client.runs())                 # lista todos os runs
 print(client.runs(experiment_id))    # lista os runs de um experimento
 ```
 
-Além desses helpers de listagem, o cliente cria experimentos, inicia runs, lê um run, registra parâmetros, métricas e artefatos e finaliza o run com notas opcionais.
+Além desses helpers de listagem, o cliente cria experimentos, inicia runs, lê um run, registra parâmetros, métricas e artefatos e finaliza o run com notas opcionais. Também lista modelos, cria um modelo, lê o histórico e registra uma versão.
 
-No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão. Os cartões de comparação mostram as métricas com três casas decimais.
+No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão. A comparação aceita quaisquer duas versões do modelo selecionado, e o histórico mostra o horário de cada evento. Os cartões de comparação mostram as métricas com três casas decimais.
+
+A amostra `samples/iris-classifier/train.py` usa o cliente Python quando `sdk/python` está no caminho. Se o cliente não estiver disponível, o script continua registrando o treino pela API HTTP local.
 
 ## Caminhos do workspace
 

@@ -1,6 +1,6 @@
 # StillkCode Python client
 
-Minimal client for experiments, runs, parameters, and metrics against the local StillkCode server.
+Minimal client for experiments, runs, parameters, metrics, artifacts, and model versions against the local StillkCode server.
 
 ```python
 import sys
@@ -18,6 +18,10 @@ client.log_metric(run["id"], "accuracy", 0.96, 1)
 client.log_artifact(run["id"], "model.json", "artifacts/model.json", "model")
 print(client.get_run(run["id"]))
 client.finish(run["id"], notes="baseline")
+
+model = client.model("iris-logreg", "classification")
+client.register_version(model["id"], "artifacts/model.json", {"accuracy": 0.96}, run_id=run["id"])
+print(client.model_history(model["id"]))
 ```
 
 From this directory:
