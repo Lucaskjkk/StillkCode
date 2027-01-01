@@ -978,6 +978,21 @@ body.resizing-panels .termhost {
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .compare-block { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .compare-block pre { margin: 0; }
+.compare-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.compare-picks label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  min-width: 0;
+}
+.compare-picks select { min-width: 120px; }
 .card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

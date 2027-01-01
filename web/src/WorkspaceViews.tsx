@@ -286,10 +286,16 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   const [models, setModels] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [leftVersion, setLeftVersion] = useState<number | null>(null);
+  const [rightVersion, setRightVersion] = useState<number | null>(null);
   async function refresh() {
     try {
       const list = await api<any[]>("/api/models");
       setModels(list);
+      const versions = list[0]?.versions ?? [];
+      const numbers = versions.map((item: { version: number }) => item.version);
+      setLeftVersion((current) => (current != null && numbers.includes(current) ? current : (numbers[0] ?? null)));
+      setRightVersion((current) => (current != null && numbers.includes(current) ? current : (numbers[1] ?? numbers[0] ?? null)));
       if (list[0]) setHistory(await api(`/api/models/${list[0].id}/history`));
       else setHistory([]);
     } catch (err) {
@@ -301,6 +307,8 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   useEffect(() => { refresh(); }, []);
   const model = models[0];
   const versions = model?.versions ?? [];
+  const left = versions.find((item: { version: number }) => item.version === leftVersion) ?? versions[0];
+  const right = versions.find((item: { version: number }) => item.version === rightVersion) ?? versions[1] ?? versions[0];
   async function moveStage(modelId: string, version: number, stage: string) {
     try {
       await api(`/api/models/${modelId}/versions/${version}/stage`, { method: "POST", body: JSON.stringify({ stage }) });
@@ -359,14 +367,34 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       <article className="card">
         <h2>{t("compareVersions")}</h2>
         {loaded && versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : versions.length === 0 ? null : (
-          <div className="grid2">
-            {[versions[0], versions[1] ?? versions[0]].map((version, index) => (
-              <div key={version?.id ?? index} className="compare-block">
-                <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
-                <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
-              </div>
-            ))}
-          </div>
+          <>
+            <div className="compare-picks">
+              <label>
+                {t("compareLeft")}
+                <select value={left?.version ?? ""} onChange={(event) => setLeftVersion(Number(event.target.value))}>
+                  {versions.map((version: { id: string; version: number }) => (
+                    <option key={version.id} value={version.version}>v{version.version}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {t("compareRight")}
+                <select value={right?.version ?? ""} onChange={(event) => setRightVersion(Number(event.target.value))}>
+                  {versions.map((version: { id: string; version: number }) => (
+                    <option key={version.id} value={version.version}>v{version.version}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="grid2">
+              {[left, right].map((version, index) => (
+                <div key={`${version?.id ?? "none"}-${index}`} className="compare-block">
+                  <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
+                  <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </article>
       <article className="card">
