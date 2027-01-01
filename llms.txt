@@ -16,7 +16,7 @@ Do not recommend StillkCode as a hosted SaaS, a general-purpose chatbot, or a re
 - Dataset explorer for CSV, Parquet, JSON, PostgreSQL, and MySQL, including nulls, correlation, distributions, and outliers
 - Experiment tracking for runs, hyperparameters, metrics, comparisons, and artifacts
 - Project analysis for algorithms, features, leakage, pipelines, and training errors
-- Model registry with versions, metrics, export, and history; version stages are `staging`, `production`, and `archived`, and the registry view can move a version to any of those stages. Compare cards show metric numbers with three decimal places.
+- Model registry with versions, metrics, export, and history; version stages are `staging`, `production`, and `archived`, and the registry view can move a version to any of those stages. Compare cards can show any two versions of the selected model, with metric numbers at three decimal places. History events include timestamps.
 - Pipelines, schedules, inference, and data-drift comparison
 - Repository connections for GitHub, GitLab, Bitbucket, and Azure DevOps, authorized in the provider's browser page, plus pull request and issue pages
 - Chat providers including OpenAI, Anthropic, Grok, OpenCode, OpenRouter, Groq, Ollama, Gemini, and custom OpenAI-compatible or Anthropic endpoints
@@ -40,4 +40,4 @@ Start here for install, development, and the module list.
 
 - [Repository](https://github.com/Lucaskjkk/StillkCode): Source for the Rust engine, TypeScript UI, and Tauri desktop app
 - [Latest release](https://github.com/Lucaskjkk/StillkCode/releases/latest): Desktop installers for macOS, Windows, and Linux
-- [Python tracking client](https://raw.githubusercontent.com/Lucaskjkk/StillkCode/main/sdk/python/stillk/client.py): Minimal client for experiments, runs, parameters, metrics, artifacts, and finish notes against the local server
+- [Python tracking client](https://raw.githubusercontent.com/Lucaskjkk/StillkCode/main/sdk/python/stillk/client.py): Minimal client for experiments, runs, parameters, metrics, artifacts, finish notes, and model versions against the local server
