@@ -1586,6 +1586,15 @@ impl Store {
     }
 
     pub fn activate_provider(&self, id: &str) -> Result<Provider> {
+        let exists: Option<i64> = self
+            .conn
+            .query_row("SELECT 1 FROM providers WHERE id = ?1", params![id], |_| {
+                Ok(1)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
         self.conn.execute("UPDATE providers SET active = 0", [])?;
         let changed = self
             .conn
@@ -2228,5 +2237,27 @@ mod tests {
         assert_eq!(finished.status, "done");
         assert!(missing_chat.to_string().contains("chat não encontrado"));
         assert!(missing_agent.to_string().contains("agente não encontrado"));
+    }
+
+    #[test]
+    fn missing_provider_activation_keeps_the_active_provider() {
+        let (dir, store) = temp_store("activate-missing");
+        let saved = store
+            .save_provider(
+                "openai",
+                "lab",
+                "https://api.openai.com/v1",
+                "secret-key",
+                "gpt",
+                "openai",
+            )
+            .unwrap();
+        store.activate_provider(&saved.id).unwrap();
+        let missing = store.activate_provider("missing").unwrap_err();
+        let providers = store.list_providers().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing.to_string().contains("provider não encontrado"));
+        assert_eq!(providers.len(), 1);
+        assert!(providers[0].active);
     }
 }
