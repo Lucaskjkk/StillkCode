@@ -47,6 +47,18 @@ class MockStillkHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/runs/run-1":
             self._send(200, {"id": "run-1", "name": "run-a", "status": "running"})
             return
+        if parsed.path == "/api/models":
+            self._send(200, [{"id": "model-1", "name": "iris-logreg", "task": "classification"}])
+            return
+        if parsed.path == "/api/models/model-1":
+            self._send(200, {"id": "model-1", "name": "iris-logreg", "versions": []})
+            return
+        if parsed.path == "/api/models/model-1/history":
+            self._send(
+                200,
+                [{"id": "evt-1", "action": "create", "detail": "modelo registrado", "created_at": "2027-01-01T12:00:00Z"}],
+            )
+            return
         self._send(404, {"error": "run não encontrado"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -66,6 +78,12 @@ class MockStillkHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/runs/run-1/artifacts":
             self._send(200, {"id": "art-1", **payload})
+            return
+        if self.path == "/api/models":
+            self._send(200, {"id": "model-1", "name": payload["name"], "task": payload["task"]})
+            return
+        if self.path == "/api/models/model-1/versions":
+            self._send(200, {"id": "ver-1", "model_id": "model-1", **payload})
             return
         if self.path == "/api/runs/run-1/finish":
             self._send(
@@ -148,6 +166,31 @@ class StillkClientTests(unittest.TestCase):
         client = Stillk("http://127.0.0.1:1")
         with self.assertRaises(RuntimeError):
             client.experiments()
+
+    def test_registers_a_model_version(self) -> None:
+        models = self.client.models()
+        created = self.client.model("iris-logreg", "classification")
+        loaded = self.client.get_model(created["id"])
+        version = self.client.register_version(
+            created["id"],
+            "artifacts/model.json",
+            {"accuracy": 0.96},
+            run_id="run-1",
+            notes="treino ao vivo",
+        )
+        history = self.client.model_history(created["id"])
+        self.assertEqual(models[0]["name"], "iris-logreg")
+        self.assertEqual(created["id"], "model-1")
+        self.assertEqual(loaded["name"], "iris-logreg")
+        self.assertEqual(version["artifact_path"], "artifacts/model.json")
+        self.assertEqual(version["run_id"], "run-1")
+        self.assertEqual(history[0]["created_at"], "2027-01-01T12:00:00Z")
+
+    def test_encodes_model_id_path_segments(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.client.get_model("model 1/a")
+        paths = [item[1] for item in MockStillkHandler.requests]
+        self.assertIn("/api/models/model%201%2Fa", paths)
 
 
 if __name__ == "__main__":

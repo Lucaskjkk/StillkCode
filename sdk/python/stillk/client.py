@@ -82,3 +82,33 @@ class Stillk:
         if notes is not None:
             payload["notes"] = notes
         return self._post(self._run_path(run_id, "finish"), payload)
+
+    def models(self) -> list:
+        return self._request("GET", "/api/models")
+
+    def model(self, name: str, task: str) -> dict:
+        return self._post("/api/models", {"name": name, "task": task})
+
+    def get_model(self, model_id: str) -> dict:
+        encoded = urllib.parse.quote(model_id, safe="")
+        return self._request("GET", f"/api/models/{encoded}")
+
+    def register_version(
+        self,
+        model_id: str,
+        artifact_path: str,
+        metrics: dict | None = None,
+        run_id: str | None = None,
+        notes: str | None = None,
+    ) -> dict:
+        encoded = urllib.parse.quote(model_id, safe="")
+        payload: dict = {"artifact_path": artifact_path, "metrics": metrics or {}}
+        if run_id is not None:
+            payload["run_id"] = run_id
+        if notes is not None:
+            payload["notes"] = notes
+        return self._post(f"/api/models/{encoded}/versions", payload)
+
+    def model_history(self, model_id: str) -> list:
+        encoded = urllib.parse.quote(model_id, safe="")
+        return self._request("GET", f"/api/models/{encoded}/history")
