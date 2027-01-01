@@ -260,11 +260,13 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
         </article>
         <article className="card chart-card">
           <h2>{t("lossAccuracy")}</h2>
-          <div className="chart tall">
-            <Suspense fallback={<div className="chart tall" />}>
-              <ExperimentChart data={chart} keys={keys} />
-            </Suspense>
-          </div>
+          {keys.length === 0 ? <p className="muted">{t("noChart")}</p> : (
+            <div className="chart tall">
+              <Suspense fallback={<div className="chart tall" />}>
+                <ExperimentChart data={chart} keys={keys} />
+              </Suspense>
+            </div>
+          )}
         </article>
       </div>
     </section>
@@ -344,14 +346,18 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       ))}
       <article className="card">
         <h2>{t("compareVersions")}</h2>
-        <div className="grid2">
-          <pre>{formatCompareMetrics(versions[0]?.metrics ?? {})}</pre>
-          <pre>{formatCompareMetrics(versions[1]?.metrics ?? versions[0]?.metrics ?? {})}</pre>
-        </div>
+        {versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : (
+          <div className="grid2">
+            <pre>{formatCompareMetrics(versions[0]?.metrics ?? {})}</pre>
+            <pre>{formatCompareMetrics(versions[1]?.metrics ?? versions[0]?.metrics ?? {})}</pre>
+          </div>
+        )}
       </article>
       <article className="card">
         <h2>{t("changeHistory")}</h2>
-        <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+        {history.length === 0 ? <p className="muted">{t("noHistory")}</p> : (
+          <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+        )}
       </article>
     </section>
   );
