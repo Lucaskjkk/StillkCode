@@ -109,6 +109,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
   const [engine, setEngine] = useState("postgres");
   const [url, setUrl] = useState("postgres://user:pass@localhost/db");
   const [query, setQuery] = useState("select * from iris limit 50");
+  const [loaded, setLoaded] = useState(false);
 
   async function load(path: string) {
     setSelected(path);
@@ -136,7 +137,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
     api<string[]>("/api/datasets").then((items) => {
       setDatasets(items);
       if (items[0]) load(items[0]);
-    }).catch((err: Error) => onError(err.message));
+    }).catch((err: Error) => onError(err.message)).finally(() => setLoaded(true));
   }, []);
 
   const hist = useMemo(() => (dist?.bins || []).map((bin: any) => ({ name: bin.start.toFixed(1), count: bin.count })), [dist]);
@@ -148,7 +149,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
           <button key={path} className={`chip ${selected === path ? "on" : ""}`} onClick={() => load(path)}>{path}</button>
         ))}
       </div>
-      {datasets.length === 0 ? <p className="muted">{t("noDatasets")}</p> : null}
+      {loaded && datasets.length === 0 ? <p className="muted">{t("noDatasets")}</p> : null}
       <div className="grid2">
         <article className="card"><h2>DataFrame</h2>{table ? <DataTable table={table} /> : null}</article>
         <article className="card">
@@ -434,12 +435,14 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
   const [inferOut, setInferOut] = useState("");
   const [drift, setDrift] = useState<any>(null);
   const [features, setFeatures] = useState('{"sepal_length":5.1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}');
+  const [loaded, setLoaded] = useState(false);
 
   async function refresh() {
     try {
       const [p, d, m] = await Promise.all([api<any[]>("/api/pipelines"), api<any[]>("/api/deployments"), api<any[]>("/api/models")]);
       setPipelines(p); setDeployments(d); setModels(m);
     } catch (err) { onError((err as Error).message); }
+    finally { setLoaded(true); }
   }
   useEffect(() => { refresh(); }, []);
 
@@ -448,7 +451,7 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
       <div className="grid2">
         <article className="card">
           <h2>{t("pipelines")}</h2>
-          {pipelines.length === 0 ? <p className="muted">{t("noPipelines")}</p> : null}
+          {loaded && pipelines.length === 0 ? <p className="muted">{t("noPipelines")}</p> : null}
           {pipelines.map((pipeline) => (
             <div key={pipeline.id} className="runline">
               <div><strong>{pipeline.name}</strong><div className="muted">{pipeline.schedule || "manual"}</div></div>
