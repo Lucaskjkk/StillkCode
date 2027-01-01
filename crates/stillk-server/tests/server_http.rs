@@ -385,7 +385,12 @@ async fn model_history_includes_created_at() {
         Duration::from_secs(5),
     )
     .await;
-    assert_eq!(created.0, reqwest::StatusCode::OK, "create model: {}", created.1);
+    assert_eq!(
+        created.0,
+        reqwest::StatusCode::OK,
+        "create model: {}",
+        created.1
+    );
     let model_id = created.1["id"].as_str().expect("model id");
     let history = get_json(server.addr, &format!("/api/models/{model_id}/history")).await;
     assert_eq!(history.0, reqwest::StatusCode::OK, "history: {}", history.1);
