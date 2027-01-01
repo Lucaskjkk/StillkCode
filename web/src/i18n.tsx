@@ -505,6 +505,12 @@ export function translateError(message: string, locale: Locale) {
   if (invalid) return locale === "en" ? `${invalid[1]} returned an invalid response` : message;
   const empty = message.match(/^(.+) não devolveu texto$/);
   if (empty) return locale === "en" ? `${empty[1]} returned no text` : message;
+  if (message === "modelo registrado") return locale === "en" ? "model registered" : message;
+  if (message === "model registered") return locale === "pt" ? "modelo registrado" : message;
+  const published = message.match(/^deploy (.+) publicado$/);
+  if (published) return locale === "en" ? `deploy ${published[1]} published` : message;
+  const publishedEn = message.match(/^deploy (.+) published$/);
+  if (publishedEn) return locale === "pt" ? `deploy ${publishedEn[1]} publicado` : message;
   const registered = message.match(/^versão (\d+) registrada$/);
   if (registered) return locale === "en" ? `version ${registered[1]} registered` : message;
   const registeredEn = message.match(/^version (\d+) registered$/);
