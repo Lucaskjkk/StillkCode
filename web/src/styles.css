@@ -1041,6 +1041,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .run-metric { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
 .runline > div { min-width: 0; overflow-wrap: anywhere; }
+.runline .muted { overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; }
 .table-frame { position: relative; width: 100%; min-width: 0; max-width: 100%; }
 .table-frame::before,
