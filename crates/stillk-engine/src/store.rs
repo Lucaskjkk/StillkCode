@@ -1651,7 +1651,8 @@ impl Store {
                     })
                 },
             )
-            .map_err(|_| EngineError::msg("provider não encontrado"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("provider não encontrado"))
     }
 
     pub fn record_provider_usage(
@@ -1778,7 +1779,8 @@ impl Store {
                     })
                 },
             )
-            .map_err(|_| EngineError::msg("conexão de repositório não encontrada"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("conexão de repositório não encontrada"))
     }
 
     pub fn save_repo_host(
@@ -2284,5 +2286,19 @@ mod tests {
         assert!(missing_usage
             .to_string()
             .contains("provider não encontrado"));
+    }
+
+    #[test]
+    fn missing_provider_and_repo_host_lookups_stay_not_found() {
+        let (dir, store) = temp_store("missing-auth");
+        let missing_provider = store.provider_auth("missing").unwrap_err();
+        let missing_host = store.repo_host_auth("missing").unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing_provider
+            .to_string()
+            .contains("provider não encontrado"));
+        assert!(missing_host
+            .to_string()
+            .contains("conexão de repositório não encontrada"));
     }
 }
