@@ -198,7 +198,11 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
           <select value={column} onChange={async (event) => {
             const next = event.target.value;
             setColumn(next);
-            setDist(await api(`/api/datasets/distribution?path=${encodeURIComponent(selected)}&column=${encodeURIComponent(next)}`));
+            try {
+              setDist(await api(`/api/datasets/distribution?path=${encodeURIComponent(selected)}&column=${encodeURIComponent(next)}`));
+            } catch (err) {
+              onError((err as Error).message);
+            }
           }}>
             {table?.columns.map((name) => <option key={name}>{name}</option>)}
           </select>
@@ -501,8 +505,12 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
             const model = models[0];
             const version = model?.versions?.[0];
             if (!model || !version) { onError(t("registerModelFirst")); return; }
-            await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
-            await refresh();
+            try {
+              await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
+              await refresh();
+            } catch (err) {
+              onError((err as Error).message);
+            }
           }}>{t("publishLatest")}</button>
           <div className="deploy-list">
             {deployments.map((item) => (
