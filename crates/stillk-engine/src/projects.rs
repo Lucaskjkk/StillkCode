@@ -133,7 +133,11 @@ mod tests {
 
     #[test]
     fn detect_language_from_train_files() {
-        let dir = std::env::temp_dir().join(format!("stillk-lang-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-lang-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("train.R"), "print(1)\n").unwrap();

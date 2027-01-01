@@ -48,8 +48,12 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 
 fn copy_sample_workspace(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "stillk-http-workspace-{}-{name}",
-        std::process::id()
+        "stillk-http-workspace-{}-{}-{name}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     copy_dir(&sample_workspace(), &dir);

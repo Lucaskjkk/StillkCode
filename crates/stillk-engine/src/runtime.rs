@@ -272,7 +272,11 @@ mod tests {
 
     #[test]
     fn rejects_pipeline_scripts_outside_the_workspace() {
-        let dir = std::env::temp_dir().join(format!("stillk-runtime-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-runtime-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let err = run_command_step(&dir, &json!({"command": "../outside.py"})).unwrap_err();
@@ -282,7 +286,11 @@ mod tests {
 
     #[test]
     fn export_stays_inside_the_workspace() {
-        let dir = std::env::temp_dir().join(format!("stillk-export-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-export-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("artifacts")).unwrap();
         fs::write(dir.join("artifacts").join("model.json"), "{}").unwrap();

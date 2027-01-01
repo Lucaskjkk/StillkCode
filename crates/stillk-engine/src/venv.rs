@@ -129,7 +129,11 @@ mod tests {
 
     #[test]
     fn rejects_unsafe_package_names() {
-        let dir = std::env::temp_dir().join(format!("stillk-venv-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "stillk-venv-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let err = install(&dir, &["pandas; rm -rf /".into()]).unwrap_err();
         assert!(err.to_string().contains("inválido") || err.to_string().contains("pacote"));
     }
