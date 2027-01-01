@@ -437,6 +437,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
               {[left, right].map((version, index) => (
                 <div key={`${version?.id ?? "none"}-${index}`} className="compare-block">
                   <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
+                  {version?.notes ? <div className="muted version-notes" title={version.notes}>{version.notes}</div> : null}
                   <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
                 </div>
               ))}

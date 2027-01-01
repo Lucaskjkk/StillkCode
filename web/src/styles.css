@@ -1040,6 +1040,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .num-table td.num, .num-table th.num { text-align: right; }
 .metrics-cell { overflow-wrap: normal; }
 .notes-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-notes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .run-metric { flex-shrink: 0; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
 .runline > div { min-width: 0; }
