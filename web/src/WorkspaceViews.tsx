@@ -109,6 +109,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
   const [engine, setEngine] = useState("postgres");
   const [url, setUrl] = useState("postgres://user:pass@localhost/db");
   const [query, setQuery] = useState("select * from iris limit 50");
+  const [sqlTable, setSqlTable] = useState<Table | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   async function load(path: string) {
@@ -222,9 +223,15 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
         </div>
         <textarea className="field" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="solid" onClick={async () => {
-          try { setTable(await api<Table>("/api/sql/query", { method: "POST", body: JSON.stringify({ engine, url, query }) })); }
+          try { setSqlTable(await api<Table>("/api/sql/query", { method: "POST", body: JSON.stringify({ engine, url, query }) })); }
           catch (err) { onError((err as Error).message); }
         }}>{t("runQuery")}</button>
+        {sqlTable ? (
+          <>
+            <h3 className="sql-result-title">{t("queryResult")}</h3>
+            <DataTable table={sqlTable} />
+          </>
+        ) : null}
       </article>
     </section>
   );
