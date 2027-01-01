@@ -375,6 +375,7 @@ export default function App() {
       setPanelTab("diff");
     }
     if (window.innerWidth >= DOCK_MIN) setPanel(true);
+    else setSidebar(false);
     setError("");
     setRepoPopup(false);
     setOpenMenu(false);
@@ -507,6 +508,7 @@ export default function App() {
       setMode(data.chat.mode);
       setModel(data.chat.model);
       showView("chat");
+      if (window.innerWidth < DOCK_MIN) setSidebar(false);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -533,6 +535,7 @@ export default function App() {
     showView("chat");
     setDraft("");
     setError("");
+    if (window.innerWidth < DOCK_MIN) setSidebar(false);
   }
 
   function renderThread(chat: ChatItem) {
