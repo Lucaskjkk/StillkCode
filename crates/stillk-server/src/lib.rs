@@ -1369,6 +1369,7 @@ async fn log_params(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let guard = state.inner.lock();
+    guard.store.get_run(&id)?;
     if let Some(map) = body.as_object() {
         for (key, value) in map {
             let text = value
@@ -1665,6 +1666,9 @@ async fn check_drift(
     Json(body): Json<DriftBody>,
 ) -> ApiResult<Value> {
     let guard = state.inner.lock();
+    if let Some(deployment_id) = body.deployment_id.as_deref() {
+        guard.store.get_deployment(deployment_id)?;
+    }
     let detail = runtime::check_drift(&guard.workspace, &body.baseline, &body.current)?;
     if let Some(deployment_id) = body.deployment_id {
         let score = detail.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);

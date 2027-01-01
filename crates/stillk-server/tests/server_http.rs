@@ -186,6 +186,7 @@ async fn missing_resources_return_404_bodies() {
         "/api/agents/missing-agent",
         "/api/notebooks/load?path=notebooks/missing.ipynb",
         "/api/datasets/preview?path=data/missing.csv",
+        "/api/models/missing-model/history",
     ];
     for path in cases {
         let (status, body) = get_json(server.addr, path).await;
@@ -228,6 +229,36 @@ async fn missing_resources_return_404_bodies() {
         .as_str()
         .unwrap_or("")
         .contains("agente não encontrado"));
+
+    let missing_params = post_json(
+        server.addr,
+        "/api/runs/missing-run/params",
+        serde_json::json!({}),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_params.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_params.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("run não encontrado"));
+
+    let missing_drift = post_json(
+        server.addr,
+        "/api/drift/check",
+        serde_json::json!({
+            "deployment_id": "missing-deploy",
+            "baseline": "data/iris.csv",
+            "current": "data/iris-current.csv"
+        }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_drift.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_drift.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("deploy não encontrado"));
 }
 
 #[tokio::test]

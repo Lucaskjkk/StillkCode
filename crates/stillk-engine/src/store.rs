@@ -1033,6 +1033,7 @@ impl Store {
     }
 
     pub fn model_history(&self, model_id: &str) -> Result<Vec<ModelEvent>> {
+        self.get_model(model_id)?;
         let mut stmt = self.conn.prepare(
             "SELECT id, model_id, version, action, detail, created_at FROM model_events
              WHERE model_id = ?1 ORDER BY created_at DESC",
@@ -1239,6 +1240,7 @@ impl Store {
         score: f64,
         detail: &Value,
     ) -> Result<DriftReport> {
+        self.get_deployment(deployment_id)?;
         let report = DriftReport {
             id: new_id(),
             deployment_id: deployment_id.to_string(),
@@ -1659,7 +1661,7 @@ impl Store {
         limit: Option<i64>,
         remaining: Option<i64>,
     ) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE providers SET
                tokens_used = tokens_used + ?1,
                usage_limit = COALESCE(?2, usage_limit),
@@ -1667,6 +1669,9 @@ impl Store {
              WHERE id = ?4",
             params![tokens.max(0), limit, remaining, id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
         Ok(())
     }
 
@@ -2259,5 +2264,25 @@ mod tests {
         assert!(missing.to_string().contains("provider não encontrado"));
         assert_eq!(providers.len(), 1);
         assert!(providers[0].active);
+    }
+
+    #[test]
+    fn rejects_missing_history_drift_and_provider_usage() {
+        let (dir, store) = temp_store("missing-writes");
+        let missing_history = store.model_history("missing").unwrap_err();
+        let missing_drift = store
+            .save_drift("missing", 0.2, &json!({"score": 0.2}))
+            .unwrap_err();
+        let missing_usage = store
+            .record_provider_usage("missing", 12, None, None)
+            .unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing_history
+            .to_string()
+            .contains("modelo não encontrado"));
+        assert!(missing_drift.to_string().contains("deploy não encontrado"));
+        assert!(missing_usage
+            .to_string()
+            .contains("provider não encontrado"));
     }
 }
