@@ -1038,8 +1038,9 @@ th, td { border-bottom: 1px solid var(--border); padding: var(--space-2) var(--s
 td, th { font-variant-numeric: tabular-nums; }
 .num-table td, .num-table th { text-align: left; }
 .num-table td.num, .num-table th.num { text-align: right; }
-.metrics-cell { overflow-wrap: normal; }
-.notes-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-table { width: 100%; min-width: 0; }
+.metrics-cell { overflow-wrap: anywhere; white-space: normal; }
+.notes-cell, .artifact-cell { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version-notes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .run-metric { flex-shrink: 0; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
@@ -1227,7 +1228,7 @@ pre {
   .model-table thead { display: none; }
   .model-table tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
   .page .model-table td { border: 0; padding: 2px 0; white-space: normal; }
-  .page .model-table td.notes-cell { max-width: none; overflow: visible; text-overflow: unset; white-space: normal; }
+  .page .model-table td.notes-cell, .page .model-table td.artifact-cell { max-width: none; }
   .model-table td::before {
     content: attr(data-label);
     display: inline-block;

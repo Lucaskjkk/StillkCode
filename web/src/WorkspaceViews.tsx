@@ -380,8 +380,8 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
                   <td className="metrics-cell" data-label={t("metrics")}>
                     {formatMetrics(version.metrics)}
                   </td>
-                  <td className="notes-cell" data-label={t("notes")}>{version.notes || "—"}</td>
-                  <td data-label={t("artifact")}>{version.artifact_path}</td>
+                  <td className="notes-cell" data-label={t("notes")} title={version.notes || undefined}>{version.notes || "—"}</td>
+                  <td className="artifact-cell" data-label={t("artifact")} title={version.artifact_path}>{version.artifact_path}</td>
                   <td className="model-actions">
                     {(["staging", "production", "archived"] as const).map((stage) => (
                       <button
