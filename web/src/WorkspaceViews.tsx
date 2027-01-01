@@ -434,7 +434,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
         {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
           <ul className="plain history-list">{history.map((event) => (
             <li key={event.id} className="history-event">
-              <span>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
+              <span title={`${historyAction(event.action, t)} · ${translateError(event.detail, locale)}`}>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
               {event.created_at ? <span className="muted">{formatStamp(event.created_at)}</span> : null}
             </li>
           ))}</ul>

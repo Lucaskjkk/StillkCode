@@ -1001,8 +1001,13 @@ body.resizing-panels .termhost {
   gap: var(--space-3);
   min-width: 0;
 }
-.history-event span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.history-event .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.history-event span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-event .muted { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .history-event { padding: var(--space-1) 0; }
 .card {
