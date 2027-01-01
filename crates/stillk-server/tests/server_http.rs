@@ -405,6 +405,62 @@ async fn model_history_includes_created_at() {
 }
 
 #[tokio::test]
+async fn run_finish_notes_round_trip_over_http() {
+    let server = boot().await;
+    let experiment = post_json(
+        server.addr,
+        "/api/experiments",
+        serde_json::json!({ "name": "notes-check" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        experiment.0,
+        reqwest::StatusCode::OK,
+        "create experiment: {}",
+        experiment.1
+    );
+    let experiment_id = experiment.1["id"].as_str().expect("experiment id");
+    let run = post_json(
+        server.addr,
+        "/api/runs",
+        serde_json::json!({ "experiment_id": experiment_id, "name": "run-notes" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(run.0, reqwest::StatusCode::OK, "start run: {}", run.1);
+    let run_id = run.1["id"].as_str().expect("run id").to_string();
+
+    let finished = post_json(
+        server.addr,
+        &format!("/api/runs/{run_id}/finish"),
+        serde_json::json!({ "status": "completed", "notes": "test_accuracy=0.967" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        finished.0,
+        reqwest::StatusCode::OK,
+        "finish run: {}",
+        finished.1
+    );
+    assert_eq!(finished.1["notes"], "test_accuracy=0.967");
+
+    let loaded = get_json(server.addr, &format!("/api/runs/{run_id}")).await;
+    assert_eq!(loaded.0, reqwest::StatusCode::OK, "get run: {}", loaded.1);
+    assert_eq!(loaded.1["notes"], "test_accuracy=0.967");
+
+    let listed = get_json(server.addr, "/api/runs").await;
+    assert_eq!(listed.0, reqwest::StatusCode::OK, "list runs: {}", listed.1);
+    let runs = listed.1.as_array().cloned().unwrap_or_default();
+    let found = runs
+        .iter()
+        .find(|item| item["id"].as_str() == Some(run_id.as_str()))
+        .expect("finished run in list");
+    assert_eq!(found["notes"], "test_accuracy=0.967");
+}
+
+#[tokio::test]
 async fn terminal_websocket_applies_resize_on_a_live_pty() {
     let server = boot().await;
     let url = format!("ws://{}/api/terminal", server.addr);

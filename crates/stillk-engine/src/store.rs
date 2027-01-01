@@ -2023,17 +2023,17 @@ mod tests {
 
     #[test]
     fn stores_experiments_and_hides_provider_keys() {
-        let dir = std::env::temp_dir().join(format!("stillk-store-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("stillk.db")).unwrap();
+        let (dir, store) = temp_store("experiments");
         let experiment = store.create_experiment("baseline", None).unwrap();
         let run = store.start_run(&experiment.id, "run-a").unwrap();
         store.log_metric(&run.id, "accuracy", 0.9, 1).unwrap();
-        store.finish_run(&run.id, "completed", None).unwrap();
+        store
+            .finish_run(&run.id, "completed", Some("baseline"))
+            .unwrap();
         let listed = store.list_runs(Some(&experiment.id)).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].status, "completed");
+        assert_eq!(listed[0].notes.as_deref(), Some("baseline"));
         assert!(store.finish_run("missing", "completed", None).is_err());
 
         store
