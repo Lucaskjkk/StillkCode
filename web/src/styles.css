@@ -1533,6 +1533,11 @@ pre {
 @container rpanel (max-width: 320px) {
   .code-pane-bar { flex-wrap: wrap; }
   .code-file-chip { flex-basis: calc(100% - 40px); }
+}
+@container rpanel (max-width: 240px) {
+  .diff-file-head { flex-wrap: wrap; padding: 4px 6px 6px 0; }
+  .diff-toggle { flex: 1 1 calc(100% - 36px); }
   .diff-path-full { display: none; }
   .diff-path-base { display: block; }
+  .diff-counts { margin-left: 28px; }
 }
