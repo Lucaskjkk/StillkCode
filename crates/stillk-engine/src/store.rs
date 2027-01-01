@@ -2134,6 +2134,7 @@ mod tests {
         let missing_model = store.get_model("missing");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(loaded.versions[0].stage, "production");
+        assert_eq!(loaded.versions[0].notes.as_deref(), Some("initial"));
         assert!(history.iter().any(|event| event.action == "stage"));
         assert!(missing_model.is_err());
         assert!(missing.to_string().contains("versão"));

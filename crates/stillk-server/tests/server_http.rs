@@ -409,6 +409,56 @@ async fn model_history_includes_created_at() {
 }
 
 #[tokio::test]
+async fn model_version_notes_round_trip_over_http() {
+    let server = boot().await;
+    let created = post_json(
+        server.addr,
+        "/api/models",
+        serde_json::json!({ "name": "iris-logreg", "task": "classification" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        created.0,
+        reqwest::StatusCode::OK,
+        "create model: {}",
+        created.1
+    );
+    let model_id = created.1["id"].as_str().expect("model id").to_string();
+    let registered = post_json(
+        server.addr,
+        &format!("/api/models/{model_id}/versions"),
+        serde_json::json!({
+            "artifact_path": "artifacts/model.json",
+            "metrics": { "accuracy": 0.96 },
+            "notes": "treino ao vivo"
+        }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        registered.0,
+        reqwest::StatusCode::OK,
+        "register version: {}",
+        registered.1
+    );
+    assert_eq!(registered.1["notes"], "treino ao vivo");
+
+    let loaded = get_json(server.addr, &format!("/api/models/{model_id}")).await;
+    assert_eq!(loaded.0, reqwest::StatusCode::OK, "get model: {}", loaded.1);
+    assert_eq!(loaded.1["versions"][0]["notes"], "treino ao vivo");
+
+    let listed = get_json(server.addr, "/api/models").await;
+    assert_eq!(listed.0, reqwest::StatusCode::OK, "list models: {}", listed.1);
+    let models = listed.1.as_array().cloned().unwrap_or_default();
+    let found = models
+        .iter()
+        .find(|item| item["id"].as_str() == Some(model_id.as_str()))
+        .expect("registered model in list");
+    assert_eq!(found["versions"][0]["notes"], "treino ao vivo");
+}
+
+#[tokio::test]
 async fn run_finish_notes_round_trip_over_http() {
     let server = boot().await;
     let experiment = post_json(
