@@ -198,7 +198,11 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
           <select value={column} onChange={async (event) => {
             const next = event.target.value;
             setColumn(next);
-            setDist(await api(`/api/datasets/distribution?path=${encodeURIComponent(selected)}&column=${encodeURIComponent(next)}`));
+            try {
+              setDist(await api(`/api/datasets/distribution?path=${encodeURIComponent(selected)}&column=${encodeURIComponent(next)}`));
+            } catch (err) {
+              onError((err as Error).message);
+            }
           }}>
             {table?.columns.map((name) => <option key={name}>{name}</option>)}
           </select>
@@ -279,7 +283,8 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
               <div key={run.id} className="runline">
                 <div>
                   <strong>{run.name}</strong>
-                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}{run.notes ? ` · ${run.notes}` : ""}</div>
+                  <div className="muted run-meta">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                  {run.notes ? <div className="muted run-notes" title={run.notes}>{run.notes}</div> : null}
                 </div>
                 {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
               </div>
@@ -366,7 +371,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
           {item.versions.length === 0 ? <p className="muted">{t("noVersions")}</p> : (
           <TableScroll>
           <table className="model-table">
-            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
+            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("notes")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
             <tbody>
               {item.versions.map((version: any) => (
                 <tr key={version.id}>
@@ -374,9 +379,9 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
                   <td data-label={t("stage")}>{version.stage}</td>
                   <td className="metrics-cell" data-label={t("metrics")}>
                     {formatMetrics(version.metrics)}
-                    {version.notes ? <div className="muted version-notes">{version.notes}</div> : null}
                   </td>
-                  <td data-label={t("artifact")}>{version.artifact_path}</td>
+                  <td className="notes-cell" data-label={t("notes")} title={version.notes || undefined}>{version.notes || "—"}</td>
+                  <td className="artifact-cell" data-label={t("artifact")} title={version.artifact_path}>{version.artifact_path}</td>
                   <td className="model-actions">
                     {(["staging", "production", "archived"] as const).map((stage) => (
                       <button
@@ -432,6 +437,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
               {[left, right].map((version, index) => (
                 <div key={`${version?.id ?? "none"}-${index}`} className="compare-block">
                   <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
+                  {version?.notes ? <div className="muted version-notes" title={version.notes}>{version.notes}</div> : null}
                   <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
                 </div>
               ))}
@@ -500,8 +506,12 @@ export function PipelineView({ onError }: { onError: (value: string) => void }) 
             const model = models[0];
             const version = model?.versions?.[0];
             if (!model || !version) { onError(t("registerModelFirst")); return; }
-            await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
-            await refresh();
+            try {
+              await api("/api/deployments", { method: "POST", body: JSON.stringify({ model_id: model.id, version: version.version, name: `${model.name}-api` }) });
+              await refresh();
+            } catch (err) {
+              onError((err as Error).message);
+            }
           }}>{t("publishLatest")}</button>
           <div className="deploy-list">
             {deployments.map((item) => (

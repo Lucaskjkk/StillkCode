@@ -1,6 +1,6 @@
 # StillkCode Python client
 
-Minimal client for experiments, runs, parameters, metrics, artifacts, and model versions against the local StillkCode server.
+Minimal client for experiments, runs, parameters, metrics, artifacts, model versions, and stage changes against the local StillkCode server.
 
 This package is meant to be used from the repository (`sys.path` or `STILLK_SDK`). It is not published to PyPI.
 
@@ -23,6 +23,7 @@ client.finish(run["id"], notes="baseline")
 
 model = client.model("iris-logreg", "classification")
 client.register_version(model["id"], "artifacts/model.json", {"accuracy": 0.96}, run_id=run["id"])
+client.set_stage(model["id"], 1, "production")
 print(client.model_history(model["id"]))
 ```
 

@@ -76,11 +76,11 @@ print(client.runs())                 # lista todos os runs
 print(client.runs(experiment_id))    # lista os runs de um experimento
 ```
 
-Além desses helpers de listagem, o cliente cria experimentos, inicia runs, lê um run, registra parâmetros, métricas e artefatos e finaliza o run com notas opcionais. Também lista modelos, cria um modelo, lê o histórico e registra uma versão.
+Além desses helpers de listagem, o cliente cria experimentos, inicia runs, lê um run, registra parâmetros, métricas e artefatos e finaliza o run com notas opcionais. Também lista modelos, cria um modelo, lê o histórico, registra uma versão e move o estágio.
 
-No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão. A comparação aceita quaisquer duas versões do modelo selecionado, o histórico mostra o horário de cada evento em uma linha, e as notas da versão aparecem na tabela. Os cartões de comparação mostram as métricas com três casas decimais.
+No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão. A comparação aceita quaisquer duas versões do modelo selecionado, o histórico mostra o horário de cada evento em uma linha, e as notas da versão aparecem em uma coluna própria na tabela e nos cartões de comparação. Os cartões de comparação mostram as métricas com três casas decimais.
 
-A lista de treinos mostra as notas de cada run. Em janelas estreitas, abrir um projeto fecha a barra lateral sobreposta. A consulta SQL do explorador de dados mostra o resultado no próprio cartão, sem substituir a pré-visualização do dataset.
+A lista de treinos mostra as notas de cada run em uma linha. Em janelas estreitas, abrir um projeto, as configurações, os pull requests ou as issues fecha a barra lateral sobreposta. As páginas de pull requests e issues mostram o horário de cada item. A consulta SQL do explorador de dados mostra o resultado no próprio cartão, sem substituir a pré-visualização do dataset.
 
 A amostra `samples/iris-classifier/train.py` usa o cliente Python quando `sdk/python` está no caminho. Se o cliente não estiver disponível, o script continua registrando o treino pela API HTTP local.
 

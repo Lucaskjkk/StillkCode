@@ -112,3 +112,7 @@ class Stillk:
     def model_history(self, model_id: str) -> list:
         encoded = urllib.parse.quote(model_id, safe="")
         return self._request("GET", f"/api/models/{encoded}/history")
+
+    def set_stage(self, model_id: str, version: int, stage: str) -> dict:
+        encoded = urllib.parse.quote(model_id, safe="")
+        return self._post(f"/api/models/{encoded}/versions/{int(version)}/stage", {"stage": stage})

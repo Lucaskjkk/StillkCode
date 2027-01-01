@@ -302,8 +302,8 @@ body.resizing-panels .termhost {
   text-decoration: none;
 }
 .activity-row span { display: grid; gap: 2px; min-width: 0; }
-.activity-row strong { font-size: 13px; font-weight: 600; }
-.activity-row small { color: var(--muted-foreground); }
+.activity-row strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-row small { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .stage { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: #000; grid-column: 2; container: stage / inline-size; }
 .topbar {
@@ -1038,12 +1038,20 @@ th, td { border-bottom: 1px solid var(--border); padding: var(--space-2) var(--s
 td, th { font-variant-numeric: tabular-nums; }
 .num-table td, .num-table th { text-align: left; }
 .num-table td.num, .num-table th.num { text-align: right; }
-.metrics-cell { overflow-wrap: normal; }
-.version-notes { margin-top: var(--space-1); font-size: 12px; }
-.run-metric { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
+.model-table { width: 100%; min-width: 0; }
+.model-table th, .model-table td { padding-left: var(--space-1); padding-right: var(--space-1); }
+.metrics-cell { overflow-wrap: normal; white-space: nowrap; }
+.notes-cell { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-cell { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-notes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.run-metric { flex-shrink: 0; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
-.runline > div { min-width: 0; overflow-wrap: anywhere; }
-.runline .muted { overflow-wrap: anywhere; }
+.runline > div { min-width: 0; }
+.run-meta, .run-notes {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .scroll { overflow-x: auto; }
 .table-frame { position: relative; width: 100%; min-width: 0; max-width: 100%; }
 .table-frame::before,
@@ -1073,7 +1081,14 @@ td, th { font-variant-numeric: tabular-nums; }
   max-width: 100%;
 }
 .deploy-list { margin-top: var(--space-3); }
-.model-actions { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; }
+.model-table th.model-actions,
+.model-table td.model-actions {
+  position: sticky;
+  right: 0;
+  background: var(--card);
+  z-index: 1;
+}
+.model-actions { display: flex; flex-wrap: nowrap; gap: 4px; white-space: nowrap; }
 .model-actions .ghost { margin-right: 0; }
 .model-actions .ghost:disabled { opacity: 0.55; cursor: default; }
 td.null { color: var(--warning); }
@@ -1222,6 +1237,7 @@ pre {
   .model-table thead { display: none; }
   .model-table tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
   .page .model-table td { border: 0; padding: 2px 0; white-space: normal; }
+  .page .model-table td.notes-cell, .page .model-table td.artifact-cell { max-width: none; }
   .model-table td::before {
     content: attr(data-label);
     display: inline-block;
@@ -1229,13 +1245,13 @@ pre {
     margin-right: var(--space-2);
     color: var(--muted-foreground);
   }
-  .page .model-table td.model-actions { display: flex; width: 100%; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-2); }
+  .page .model-table td.model-actions { display: flex; width: 100%; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-2); white-space: normal; position: static; }
   .model-table td.model-actions::before { content: none; }
 }
 @container stage (min-width: 481px) and (max-width: 680px) {
   .model-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); }
-  .model-table td.metrics-cell, .model-table td.model-actions { grid-column: 1 / -1; }
-  .model-table td:nth-child(4) { grid-column: 1 / -1; }
+  .model-table td.metrics-cell, .model-table td.notes-cell, .model-table td.model-actions { grid-column: 1 / -1; }
+  .model-table td:nth-child(5) { grid-column: 1 / -1; }
 }
 @container stage (max-width: 340px) {
   .crumb-name, .crumb-name + span { display: none; }

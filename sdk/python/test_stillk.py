@@ -85,6 +85,20 @@ class MockStillkHandler(BaseHTTPRequestHandler):
         if self.path == "/api/models/model-1/versions":
             self._send(200, {"id": "ver-1", "model_id": "model-1", **payload})
             return
+        if self.path == "/api/models/model-1/versions/1/stage":
+            stage = (payload or {}).get("stage")
+            if stage not in {"staging", "production", "archived"}:
+                self._send(400, {"error": "estágio inválido"})
+                return
+            self._send(
+                200,
+                {
+                    "id": "model-1",
+                    "name": "iris-logreg",
+                    "versions": [{"version": 1, "stage": stage}],
+                },
+            )
+            return
         if self.path == "/api/runs/run-1/finish":
             self._send(
                 200,
@@ -191,6 +205,17 @@ class StillkClientTests(unittest.TestCase):
             self.client.get_model("model 1/a")
         paths = [item[1] for item in MockStillkHandler.requests]
         self.assertIn("/api/models/model%201%2Fa", paths)
+
+    def test_sets_a_model_stage(self) -> None:
+        moved = self.client.set_stage("model-1", 1, "production")
+        self.assertEqual(moved["versions"][0]["stage"], "production")
+        with self.assertRaises(RuntimeError) as raised:
+            self.client.set_stage("model-1", 1, "shadow")
+        self.assertIn("estágio inválido", str(raised.exception))
+        with self.assertRaises(RuntimeError):
+            self.client.set_stage("model 1/a", 1, "staging")
+        paths = [item[1] for item in MockStillkHandler.requests]
+        self.assertIn("/api/models/model%201%2Fa/versions/1/stage", paths)
 
 
 if __name__ == "__main__":
