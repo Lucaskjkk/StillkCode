@@ -1039,6 +1039,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .num-table td, .num-table th { text-align: left; }
 .num-table td.num, .num-table th.num { text-align: right; }
 .metrics-cell { overflow-wrap: normal; }
+.version-notes { margin-top: var(--space-1); font-size: 12px; }
 .run-metric { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
 .runline > div { min-width: 0; overflow-wrap: anywhere; }
