@@ -279,7 +279,8 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
               <div key={run.id} className="runline">
                 <div>
                   <strong>{run.name}</strong>
-                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}{run.notes ? ` · ${run.notes}` : ""}</div>
+                  <div className="muted run-meta">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                  {run.notes ? <div className="muted run-notes" title={run.notes}>{run.notes}</div> : null}
                 </div>
                 {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
               </div>
