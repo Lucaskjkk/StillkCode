@@ -191,8 +191,9 @@ mod tests {
 
     fn copy_sample_workspace(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "stillk-notebook-test-{}-{name}",
-            std::process::id()
+            "stillk-notebook-test-{}-{}-{name}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();

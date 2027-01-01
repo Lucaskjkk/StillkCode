@@ -2,6 +2,8 @@
 
 Minimal client for experiments, runs, parameters, metrics, artifacts, and model versions against the local StillkCode server.
 
+This package is meant to be used from the repository (`sys.path` or `STILLK_SDK`). It is not published to PyPI.
+
 ```python
 import sys
 sys.path.append("sdk/python")

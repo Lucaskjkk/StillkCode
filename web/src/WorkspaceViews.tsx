@@ -109,6 +109,7 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
   const [engine, setEngine] = useState("postgres");
   const [url, setUrl] = useState("postgres://user:pass@localhost/db");
   const [query, setQuery] = useState("select * from iris limit 50");
+  const [sqlTable, setSqlTable] = useState<Table | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   async function load(path: string) {
@@ -222,9 +223,15 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
         </div>
         <textarea className="field" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="solid" onClick={async () => {
-          try { setTable(await api<Table>("/api/sql/query", { method: "POST", body: JSON.stringify({ engine, url, query }) })); }
+          try { setSqlTable(await api<Table>("/api/sql/query", { method: "POST", body: JSON.stringify({ engine, url, query }) })); }
           catch (err) { onError((err as Error).message); }
         }}>{t("runQuery")}</button>
+        {sqlTable ? (
+          <>
+            <h3 className="sql-result-title">{t("queryResult")}</h3>
+            <DataTable table={sqlTable} />
+          </>
+        ) : null}
       </article>
     </section>
   );
@@ -272,7 +279,7 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
               <div key={run.id} className="runline">
                 <div>
                   <strong>{run.name}</strong>
-                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}</div>
+                  <div className="muted">{run.status}{run.started_at ? ` · ${String(run.started_at).replace("T", " ").slice(0, 16)}` : ""}{run.notes ? ` · ${run.notes}` : ""}</div>
                 </div>
                 {accuracy ? <span className="run-metric">{Number(accuracy.value).toFixed(3)}</span> : null}
               </div>
@@ -365,7 +372,10 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
                 <tr key={version.id}>
                   <td data-label={t("version")}>v{version.version}</td>
                   <td data-label={t("stage")}>{version.stage}</td>
-                  <td className="metrics-cell" data-label={t("metrics")}>{formatMetrics(version.metrics)}</td>
+                  <td className="metrics-cell" data-label={t("metrics")}>
+                    {formatMetrics(version.metrics)}
+                    {version.notes ? <div className="muted version-notes">{version.notes}</div> : null}
+                  </td>
                   <td data-label={t("artifact")}>{version.artifact_path}</td>
                   <td className="model-actions">
                     {(["staging", "production", "archived"] as const).map((stage) => (
@@ -434,7 +444,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
         {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
           <ul className="plain history-list">{history.map((event) => (
             <li key={event.id} className="history-event">
-              <span>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
+              <span title={`${historyAction(event.action, t)} · ${translateError(event.detail, locale)}`}>{historyAction(event.action, t)} · {translateError(event.detail, locale)}</span>
               {event.created_at ? <span className="muted">{formatStamp(event.created_at)}</span> : null}
             </li>
           ))}</ul>

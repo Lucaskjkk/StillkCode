@@ -958,6 +958,7 @@ body.resizing-panels .termhost {
 .repo-list { max-height: 240px; overflow: auto; }
 .toolbar, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .card .toolbar { margin-bottom: var(--space-3); }
+.sql-result-title { margin: var(--space-3) 0 var(--space-2); font-size: 13px; font-weight: 600; }
 .sql-form { align-items: stretch; }
 .sql-form select { flex: 0 0 auto; }
 .sql-url {
@@ -1001,8 +1002,13 @@ body.resizing-panels .termhost {
   gap: var(--space-3);
   min-width: 0;
 }
-.history-event span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.history-event .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.history-event span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-event .muted { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .history-event { padding: var(--space-1) 0; }
 .card {
@@ -1033,9 +1039,11 @@ td, th { font-variant-numeric: tabular-nums; }
 .num-table td, .num-table th { text-align: left; }
 .num-table td.num, .num-table th.num { text-align: right; }
 .metrics-cell { overflow-wrap: normal; }
+.version-notes { margin-top: var(--space-1); font-size: 12px; }
 .run-metric { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
 .runline > div { min-width: 0; overflow-wrap: anywhere; }
+.runline .muted { overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; }
 .table-frame { position: relative; width: 100%; min-width: 0; max-width: 100%; }
 .table-frame::before,
