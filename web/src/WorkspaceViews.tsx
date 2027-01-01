@@ -367,7 +367,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
           {item.versions.length === 0 ? <p className="muted">{t("noVersions")}</p> : (
           <TableScroll>
           <table className="model-table">
-            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
+            <thead><tr><th>{t("version")}</th><th>{t("stage")}</th><th>{t("metrics")}</th><th>{t("notes")}</th><th>{t("artifact")}</th><th className="model-actions"></th></tr></thead>
             <tbody>
               {item.versions.map((version: any) => (
                 <tr key={version.id}>
@@ -375,8 +375,8 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
                   <td data-label={t("stage")}>{version.stage}</td>
                   <td className="metrics-cell" data-label={t("metrics")}>
                     {formatMetrics(version.metrics)}
-                    {version.notes ? <div className="muted version-notes">{version.notes}</div> : null}
                   </td>
+                  <td className="notes-cell" data-label={t("notes")}>{version.notes || "—"}</td>
                   <td data-label={t("artifact")}>{version.artifact_path}</td>
                   <td className="model-actions">
                     {(["staging", "production", "archived"] as const).map((stage) => (

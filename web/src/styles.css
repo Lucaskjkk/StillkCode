@@ -1039,7 +1039,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .num-table td, .num-table th { text-align: left; }
 .num-table td.num, .num-table th.num { text-align: right; }
 .metrics-cell { overflow-wrap: normal; }
-.version-notes { margin-top: var(--space-1); font-size: 12px; }
+.notes-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-metric { flex-shrink: 0; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--foreground); }
 .runline strong { font-weight: 500; }
 .runline > div { min-width: 0; }
@@ -1226,6 +1226,7 @@ pre {
   .model-table thead { display: none; }
   .model-table tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
   .page .model-table td { border: 0; padding: 2px 0; white-space: normal; }
+  .page .model-table td.notes-cell { max-width: none; overflow: visible; text-overflow: unset; white-space: normal; }
   .model-table td::before {
     content: attr(data-label);
     display: inline-block;
@@ -1238,8 +1239,8 @@ pre {
 }
 @container stage (min-width: 481px) and (max-width: 680px) {
   .model-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); }
-  .model-table td.metrics-cell, .model-table td.model-actions { grid-column: 1 / -1; }
-  .model-table td:nth-child(4) { grid-column: 1 / -1; }
+  .model-table td.metrics-cell, .model-table td.notes-cell, .model-table td.model-actions { grid-column: 1 / -1; }
+  .model-table td:nth-child(5) { grid-column: 1 / -1; }
 }
 @container stage (max-width: 340px) {
   .crumb-name, .crumb-name + span { display: none; }
