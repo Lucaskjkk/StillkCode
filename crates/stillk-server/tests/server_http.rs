@@ -449,7 +449,12 @@ async fn model_version_notes_round_trip_over_http() {
     assert_eq!(loaded.1["versions"][0]["notes"], "treino ao vivo");
 
     let listed = get_json(server.addr, "/api/models").await;
-    assert_eq!(listed.0, reqwest::StatusCode::OK, "list models: {}", listed.1);
+    assert_eq!(
+        listed.0,
+        reqwest::StatusCode::OK,
+        "list models: {}",
+        listed.1
+    );
     let models = listed.1.as_array().cloned().unwrap_or_default();
     let found = models
         .iter()
