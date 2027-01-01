@@ -1,18 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowUp,
-  ChevronDown,
-  ChevronRight,
   CircleDot,
-  File,
-  FileCode2,
-  FileJson,
-  FileSpreadsheet,
-  FileText,
   Folder,
   FolderGit2,
-  FolderOpen,
-  Package,
   GitBranch,
   GitPullRequest,
   ListFilter,
@@ -28,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { api, type FileNode } from "./api";
+import { type GitChange } from "./DiffView";
 import { isConnectProvider, isDefaultChatTitle, translateError, useI18n } from "./i18n";
 import { ProviderLogo, RepoLogo } from "./logos";
 import { providerReady, type ProviderItem } from "./providers";
@@ -40,6 +32,9 @@ const RegistryView = lazy(() => import("./WorkspaceViews").then((mod) => ({ defa
 const PipelineView = lazy(() => import("./WorkspaceViews").then((mod) => ({ default: mod.PipelineView })));
 const SettingsView = lazy(() => import("./SettingsView"));
 const ActivityView = lazy(() => import("./ActivityView"));
+const FileTree = lazy(() => import("./FileTree").then((mod) => ({ default: mod.FileTree })));
+const PanelFileTree = lazy(() => import("./FileTree").then((mod) => ({ default: mod.PanelFileTree })));
+const DiffView = lazy(() => import("./DiffView"));
 
 type View = "chat" | "datasets" | "experiments" | "registry" | "pipelines" | "providers" | "pulls" | "issues";
 type ProviderUsage = { id: string; kind: string; name: string; tokens: number; percent: number };
@@ -47,7 +42,6 @@ type Mode = "project" | "training" | "dataset";
 type PanelTab = "code" | "browser" | "terminal" | "files" | "diff" | "pull" | "linked" | "device" | "agents" | "sidechat";
 type ChatItem = { id: string; title: string; mode: Mode; model: string; updated_at: string; project_path?: string | null; branch?: string | null };
 type ProjectItem = { id: string; name: string; path: string; language: string; last_opened_at?: string | null };
-type GitChange = { path: string; status: string; additions: number; deletions: number; patch: string };
 type ChatMessage = { id?: string; role: "user" | "assistant"; text: string };
 type AgentRun = {
   id: string;
@@ -1135,7 +1129,6 @@ function RightPanel({
   const { t } = useI18n();
   const items = panelItems(t);
   const [tree, setTree] = useState<FileNode | null>(null);
-  const [diff, setDiff] = useState("");
   const [changes, setChanges] = useState<GitChange[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [device, setDevice] = useState<{ host: string; os: string; arch: string; workspace: string } | null>(null);
@@ -1162,16 +1155,19 @@ function RightPanel({
   useEffect(() => {
     if (!projectOpen) {
       setTree(null);
-      setDiff("");
       setChanges([]);
       setPull(null);
       return;
     }
     api<FileNode>("/api/files").then(setTree).catch((err: Error) => onError(err.message));
-    api<{ diff: string; files?: GitChange[] }>("/api/git/diff").then((data) => { setDiff(data.diff || ""); setChanges(data.files || []); }).catch((err: Error) => onError(err.message));
-    api<{ pull_request: { title: string; url: string; state: string; number: number } | null }>("/api/git/pull-request")
-      .then((data) => setPull(data.pull_request))
-      .catch((err: Error) => onError(err.message));
+    if (tab === "diff") {
+      api<{ files?: GitChange[] }>("/api/git/diff").then((data) => { setChanges(data.files || []); }).catch((err: Error) => onError(err.message));
+    }
+    if (tab === "pull") {
+      api<{ pull_request: { title: string; url: string; state: string; number: number } | null }>("/api/git/pull-request")
+        .then((data) => setPull(data.pull_request))
+        .catch((err: Error) => onError(err.message));
+    }
   }, [projectOpen, workspace, tab, onError, gitFiles]);
 
   useEffect(() => {
@@ -1286,50 +1282,24 @@ function RightPanel({
           !projectOpen || (changes.length === 0 && gitFiles.length === 0) ? (
             <p className="right-empty">{t("noChanges")}</p>
           ) : (
-            <div className="right-stack">
-              <div className="diff-summary">
-                <span>{t("filesChanged", { count: String(changes.length || gitFiles.length) })}</span>
-                <span className="plus">+{changes.reduce((sum, item) => sum + item.additions, 0)}</span>
-                <span className="minus">-{changes.reduce((sum, item) => sum + item.deletions, 0)}</span>
-              </div>
-              {(changes.length ? changes : gitFiles.map((file) => ({ ...file, additions: 0, deletions: 0, patch: "" }))).map((file) => {
-                const open = !!expanded[file.path];
-                return (
-                  <div key={file.path} className="diff-file">
-                    <div className="diff-file-head">
-                      <button className="diff-toggle" onClick={() => setExpanded((prev) => ({ ...prev, [file.path]: !open }))}>
-                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        <span className="diff-status">{file.status}</span>
-                        <span className="diff-path" title={file.path}>{file.path}</span>
-                      </button>
-                      <span className="diff-counts">
-                        <span className="plus">+{file.additions}</span>
-                        <span className="minus">-{file.deletions}</span>
-                      </span>
-                      <button className="icon-btn" title={t("open")} onClick={() => onOpenFile(file.path)}><SquarePen size={13} /></button>
-                    </div>
-                    {open ? (
-                      file.patch.trim() ? (
-                        <pre className="diff-patch">
-                          {file.patch.split("\n").map((line, idx) => (
-                            <span key={idx} className={line.startsWith("+") && !line.startsWith("+++") ? "dl-add" : line.startsWith("-") && !line.startsWith("---") ? "dl-del" : line.startsWith("@@") ? "dl-hunk" : ""}>{line}{"\n"}</span>
-                          ))}
-                        </pre>
-                      ) : (
-                        <p className="right-empty">{t("noChanges")}</p>
-                      )
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
+            <Suspense fallback={<p className="right-empty">{t("noChanges")}</p>}>
+              <DiffView
+                changes={changes}
+                gitFiles={gitFiles}
+                expanded={expanded}
+                onToggle={(path) => setExpanded((prev) => ({ ...prev, [path]: !prev[path] }))}
+                onOpenFile={onOpenFile}
+              />
+            </Suspense>
           )
         ) : null}
         {tab === "files" ? (
           !projectOpen || !tree ? (
             <p className="right-empty">{t("openFolderFiles")}</p>
           ) : (
-            <PanelFileTree node={tree} openPath={openedFile} onOpen={onOpenFile} />
+            <Suspense fallback={<p className="right-empty">{t("openFolderFiles")}</p>}>
+              <PanelFileTree node={tree} openPath={openedFile} onOpen={onOpenFile} />
+            </Suspense>
           )
         ) : null}
         {tab === "terminal" ? <Suspense fallback={<div className="terminal-drawer embedded"><div className="termhost" /></div>}><TerminalPane embedded /></Suspense> : null}
@@ -1443,70 +1413,6 @@ function RightPanel({
       </div>
     </div>
   );
-}
-
-function PanelFileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
-  return <TreeView node={node} openPath={openPath} onOpen={onOpen} />;
-}
-
-function fileIcon(name: string) {
-  const ext = name.split(".").pop()?.toLowerCase() || "";
-  if (["py", "r", "jl", "rs", "ts", "tsx", "js", "jsx", "sh", "sql", "ipynb"].includes(ext)) return <FileCode2 size={14} className="ti-code" />;
-  if (["json", "toml", "yml", "yaml", "ini", "cfg"].includes(ext)) return <FileJson size={14} className="ti-json" />;
-  if (["csv", "tsv", "parquet", "xlsx", "xls"].includes(ext)) return <FileSpreadsheet size={14} className="ti-data" />;
-  if (["md", "txt", "rst"].includes(ext)) return <FileText size={14} className="ti-text" />;
-  if (["joblib", "pkl", "pickle", "pt", "onnx", "h5", "bin", "zip", "gz"].includes(ext)) return <Package size={14} className="ti-bin" />;
-  return <File size={14} className="ti-file" />;
-}
-
-function ancestorsOf(path: string) {
-  const parts = path.split("/").filter(Boolean);
-  const out: string[] = [];
-  for (let i = 1; i < parts.length; i += 1) out.push(parts.slice(0, i).join("/"));
-  return out;
-}
-
-function TreeView({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  useEffect(() => {
-    if (!openPath) return;
-    setOpen((prev) => {
-      const next = { ...prev };
-      for (const dir of ancestorsOf(openPath)) next[dir] = true;
-      return next;
-    });
-  }, [openPath]);
-  const toggle = (path: string) => setOpen((prev) => ({ ...prev, [path]: !prev[path] }));
-
-  function renderNode(item: FileNode, depth: number): ReactNode {
-    const pad = { paddingLeft: `${8 + depth * 14}px` } as CSSProperties;
-    if (item.kind === "file") {
-      return (
-        <button key={item.path} className={`tree-row file-row ${openPath === item.path ? "on" : ""}`} style={pad} title={item.path} onClick={() => onOpen(item.path)}>
-          <span className="tree-chev" />
-          {fileIcon(item.name)}
-          <span className="tree-name">{item.name}</span>
-        </button>
-      );
-    }
-    const isOpen = !!open[item.path];
-    return (
-      <div key={item.path} className="tree-dir">
-        <button className="tree-row dir-row" style={pad} title={item.path} onClick={() => toggle(item.path)}>
-          <span className="tree-chev">{isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
-          {isOpen ? <FolderOpen size={14} className="ti-folder" /> : <Folder size={14} className="ti-folder" />}
-          <span className="tree-name">{item.name}</span>
-        </button>
-        {isOpen ? (
-          <div className="tree-children" style={{ "--guide": `${14 + depth * 14}px` } as CSSProperties}>
-            {item.children.map((child) => renderNode(child, depth + 1))}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  return <div className="tree">{node.children.map((child) => renderNode(child, 0))}</div>;
 }
 
 function OpenActions({ onFile, onFolder, onRepo }: { onFile: () => void; onFolder: () => void; onRepo: () => void }) {
@@ -1861,7 +1767,9 @@ function CodePane({
             <button className="ghost" onClick={() => refresh()}>{t("refresh")}</button>
           </div>
           {tree ? (
-            <FileTree node={tree} openPath={openPath} onOpen={(path) => { openFile(path); setShowTree(false); }} />
+            <Suspense fallback={<p className="muted">{t("noFiles")}</p>}>
+              <FileTree node={tree} openPath={openPath} onOpen={(path) => { openFile(path); setShowTree(false); }} />
+            </Suspense>
           ) : (
             <p className="muted">{t("noFiles")}</p>
           )}
@@ -1930,8 +1838,4 @@ function CodePane({
       </div>
     </section>
   );
-}
-
-function FileTree({ node, openPath, onOpen }: { node: FileNode; openPath: string; onOpen: (path: string) => void }) {
-  return <TreeView node={node} openPath={openPath} onOpen={onOpen} />;
 }

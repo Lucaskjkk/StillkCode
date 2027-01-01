@@ -12,6 +12,17 @@ function formatMetrics(metrics: unknown) {
     .join(" · ");
 }
 
+function formatCompareMetrics(metrics: unknown) {
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return "{\n}";
+  const entries = Object.entries(metrics as Record<string, unknown>);
+  if (entries.length === 0) return "{\n}";
+  const lines = entries.map(([key, value]) => {
+    const rendered = typeof value === "number" ? value.toFixed(3) : JSON.stringify(value);
+    return `  ${JSON.stringify(key)}: ${rendered}`;
+  });
+  return `{\n${lines.join(",\n")}\n}`;
+}
+
 function numericColumn(table: Table, index: number) {
   return table.rows.some((row) => {
     const cell = row[index];
@@ -208,8 +219,15 @@ export function DatasetView({ onError }: { onError: (value: string) => void }) {
 export function ExperimentView({ onError }: { onError: (value: string) => void }) {
   const { t } = useI18n();
   const [runs, setRuns] = useState<any[]>([]);
+  const [loaded, setLoaded] = useState(false);
   async function refresh() {
-    try { setRuns(await api("/api/runs")); } catch (err) { onError((err as Error).message); }
+    try {
+      setRuns(await api("/api/runs"));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setLoaded(true);
+    }
   }
   useEffect(() => { refresh(); }, []);
   const chart = useMemo(() => {
@@ -233,7 +251,7 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
       <div className="grid2 train-grid">
         <article className="card history-card">
           <h2>{t("history")}</h2>
-          {runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
+          {loaded && runs.length === 0 ? <p className="muted">{t("noRuns")}</p> : null}
           {runs.map((run) => {
             const accuracy = [...(run.metrics || [])].reverse().find((metric: { key: string }) => metric.key === "accuracy");
             return (
@@ -249,11 +267,14 @@ export function ExperimentView({ onError }: { onError: (value: string) => void }
         </article>
         <article className="card chart-card">
           <h2>{t("lossAccuracy")}</h2>
-          <div className="chart tall">
-            <Suspense fallback={<div className="chart tall" />}>
-              <ExperimentChart data={chart} keys={keys} />
-            </Suspense>
-          </div>
+          {loaded && keys.length === 0 ? <p className="muted">{t("noChart")}</p> : null}
+          {keys.length > 0 ? (
+            <div className="chart tall">
+              <Suspense fallback={<div className="chart tall" />}>
+                <ExperimentChart data={chart} keys={keys} />
+              </Suspense>
+            </div>
+          ) : null}
         </article>
       </div>
     </section>
@@ -264,13 +285,17 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
   const { t, locale } = useI18n();
   const [models, setModels] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
+  const [loaded, setLoaded] = useState(false);
   async function refresh() {
     try {
       const list = await api<any[]>("/api/models");
       setModels(list);
       if (list[0]) setHistory(await api(`/api/models/${list[0].id}/history`));
+      else setHistory([]);
     } catch (err) {
       onError((err as Error).message);
+    } finally {
+      setLoaded(true);
     }
   }
   useEffect(() => { refresh(); }, []);
@@ -296,7 +321,7 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       <div className="toolbar">
         <button className="ghost" onClick={() => refresh()}>{t("refreshRegistry")}</button>
       </div>
-      {models.length === 0 ? <p className="muted">{t("noModels")}</p> : null}
+      {loaded && models.length === 0 ? <p className="muted">{t("noModels")}</p> : null}
       {models.map((item) => (
         <article className="card" key={item.id}>
           <h2>{item.name} · {item.task}</h2>
@@ -333,14 +358,22 @@ export function RegistryView({ onError }: { onError: (value: string) => void }) 
       ))}
       <article className="card">
         <h2>{t("compareVersions")}</h2>
-        <div className="grid2">
-          <pre>{JSON.stringify(versions[0]?.metrics ?? {}, null, 2)}</pre>
-          <pre>{JSON.stringify(versions[1]?.metrics ?? versions[0]?.metrics ?? {}, null, 2)}</pre>
-        </div>
+        {loaded && versions.length === 0 ? <p className="muted">{t("noCompareVersions")}</p> : versions.length === 0 ? null : (
+          <div className="grid2">
+            {[versions[0], versions[1] ?? versions[0]].map((version, index) => (
+              <div key={version?.id ?? index} className="compare-block">
+                <div className="muted">v{version?.version ?? "—"} · {version?.stage ?? ""}</div>
+                <pre>{formatCompareMetrics(version?.metrics ?? {})}</pre>
+              </div>
+            ))}
+          </div>
+        )}
       </article>
       <article className="card">
         <h2>{t("changeHistory")}</h2>
-        <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+        {loaded && history.length === 0 ? <p className="muted">{t("noHistory")}</p> : history.length === 0 ? null : (
+          <ul className="plain">{history.map((event) => <li key={event.id}>{event.action} · {translateError(event.detail, locale)}</li>)}</ul>
+        )}
       </article>
     </section>
   );

@@ -76,9 +76,9 @@ print(client.runs())                 # lista todos os runs
 print(client.runs(experiment_id))    # lista os runs de um experimento
 ```
 
-Além desses helpers de listagem, o cliente cria experimentos, inicia runs, registra parâmetros e métricas e finaliza o run.
+Além desses helpers de listagem, o cliente cria experimentos, inicia runs, lê um run, registra parâmetros, métricas e artefatos e finaliza o run com notas opcionais.
 
-No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão.
+No registro de modelos, o estágio de uma versão aceita apenas `staging`, `production` e `archived`. A interface oferece as três ações em cada versão. Os cartões de comparação mostram as métricas com três casas decimais.
 
 ## Caminhos do workspace
 

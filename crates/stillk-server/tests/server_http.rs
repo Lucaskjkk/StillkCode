@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use stillk_engine::Store;
 use stillk_server::{bind, ServerConfig};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -186,6 +187,7 @@ async fn missing_resources_return_404_bodies() {
         "/api/agents/missing-agent",
         "/api/notebooks/load?path=notebooks/missing.ipynb",
         "/api/datasets/preview?path=data/missing.csv",
+        "/api/models/missing-model/history",
     ];
     for path in cases {
         let (status, body) = get_json(server.addr, path).await;
@@ -228,6 +230,114 @@ async fn missing_resources_return_404_bodies() {
         .as_str()
         .unwrap_or("")
         .contains("agente não encontrado"));
+
+    let missing_params = post_json(
+        server.addr,
+        "/api/runs/missing-run/params",
+        serde_json::json!({}),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_params.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_params.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("run não encontrado"));
+
+    let missing_drift = post_json(
+        server.addr,
+        "/api/drift/check",
+        serde_json::json!({
+            "deployment_id": "missing-deploy",
+            "baseline": "data/iris.csv",
+            "current": "data/iris-current.csv"
+        }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(missing_drift.0, reqwest::StatusCode::NOT_FOUND);
+    assert!(missing_drift.1["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("deploy não encontrado"));
+}
+
+#[tokio::test]
+async fn chat_branch_and_agent_finish_round_trip_over_http() {
+    let server = boot().await;
+
+    let created = post_json(
+        server.addr,
+        "/api/chats",
+        serde_json::json!({ "title": "branch-check" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        created.0,
+        reqwest::StatusCode::OK,
+        "create chat: {}",
+        created.1
+    );
+    let chat_id = created.1["id"].as_str().expect("chat id").to_string();
+
+    let branched = post_json(
+        server.addr,
+        &format!("/api/chats/{chat_id}/branch"),
+        serde_json::json!({ "branch": "exp" }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        branched.0,
+        reqwest::StatusCode::OK,
+        "set branch: {}",
+        branched.1
+    );
+    assert_eq!(branched.1["branch"], "exp");
+
+    let loaded_chat = get_json(server.addr, &format!("/api/chats/{chat_id}")).await;
+    assert_eq!(loaded_chat.0, reqwest::StatusCode::OK);
+    assert_eq!(loaded_chat.1["chat"]["branch"], "exp");
+
+    let agent_id = {
+        let store = Store::open(&server.home.join("stillk.db")).expect("open store");
+        store
+            .create_agent(
+                server.workspace.to_str().expect("workspace path"),
+                "baseline",
+                "compare models",
+                "lab",
+            )
+            .expect("create agent")
+            .id
+    };
+
+    let finished = post_json(
+        server.addr,
+        &format!("/api/agents/{agent_id}/finish"),
+        serde_json::json!({
+            "status": "done",
+            "result": "ok",
+            "files": ["train.py"]
+        }),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        finished.0,
+        reqwest::StatusCode::OK,
+        "finish agent: {}",
+        finished.1
+    );
+    assert_eq!(finished.1["status"], "done");
+    assert_eq!(finished.1["result"], "ok");
+    assert_eq!(finished.1["files"][0], "train.py");
+
+    let loaded_agent = get_json(server.addr, &format!("/api/agents/{agent_id}")).await;
+    assert_eq!(loaded_agent.0, reqwest::StatusCode::OK);
+    assert_eq!(loaded_agent.1["status"], "done");
+    assert_eq!(loaded_agent.1["result"], "ok");
 }
 
 #[tokio::test]

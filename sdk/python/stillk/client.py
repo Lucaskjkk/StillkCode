@@ -22,7 +22,7 @@ class Stillk:
         )
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as err:
             body = err.read().decode("utf-8", errors="replace")
             try:
@@ -31,6 +31,12 @@ class Stillk:
             except json.JSONDecodeError:
                 message = body or str(err)
             raise RuntimeError(message) from err
+        except urllib.error.URLError as err:
+            raise RuntimeError(str(err.reason) if err.reason else str(err)) from err
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as err:
+            raise RuntimeError("resposta inválida do servidor") from err
 
     def _post(self, path: str, payload: dict) -> dict:
         return self._request("POST", path, payload)
@@ -55,11 +61,24 @@ class Stillk:
     def start_run(self, experiment_id: str, name: str) -> dict:
         return self._post("/api/runs", {"experiment_id": experiment_id, "name": name})
 
+    def get_run(self, run_id: str) -> dict:
+        encoded = urllib.parse.quote(run_id, safe="")
+        return self._request("GET", f"/api/runs/{encoded}")
+
     def log_params(self, run_id: str, params: dict) -> dict:
         return self._post(self._run_path(run_id, "params"), params)
 
     def log_metric(self, run_id: str, key: str, value: float, step: int = 0) -> dict:
         return self._post(self._run_path(run_id, "metrics"), {"key": key, "value": value, "step": step})
 
-    def finish(self, run_id: str, status: str = "completed") -> dict:
-        return self._post(self._run_path(run_id, "finish"), {"status": status})
+    def log_artifact(self, run_id: str, name: str, path: str, kind: str = "file") -> dict:
+        return self._post(
+            self._run_path(run_id, "artifacts"),
+            {"name": name, "path": path, "kind": kind},
+        )
+
+    def finish(self, run_id: str, status: str = "completed", notes: str | None = None) -> dict:
+        payload: dict = {"status": status}
+        if notes is not None:
+            payload["notes"] = notes
+        return self._post(self._run_path(run_id, "finish"), payload)

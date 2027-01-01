@@ -44,6 +44,9 @@ class MockStillkHandler(BaseHTTPRequestHandler):
                 runs = []
             self._send(200, runs)
             return
+        if parsed.path == "/api/runs/run-1":
+            self._send(200, {"id": "run-1", "name": "run-a", "status": "running"})
+            return
         self._send(404, {"error": "run não encontrado"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -61,8 +64,18 @@ class MockStillkHandler(BaseHTTPRequestHandler):
         if self.path == "/api/runs/run-1/metrics":
             self._send(200, {"ok": True})
             return
+        if self.path == "/api/runs/run-1/artifacts":
+            self._send(200, {"id": "art-1", **payload})
+            return
         if self.path == "/api/runs/run-1/finish":
-            self._send(200, {"id": "run-1", "status": payload.get("status", "completed")})
+            self._send(
+                200,
+                {
+                    "id": "run-1",
+                    "status": payload.get("status", "completed"),
+                    "notes": payload.get("notes"),
+                },
+            )
             return
         if self.path == "/api/runs/missing/finish":
             self._send(404, {"error": "run não encontrado"})
@@ -104,10 +117,15 @@ class StillkClientTests(unittest.TestCase):
         run = self.client.start_run(experiment["id"], "run-a")
         self.client.log_params(run["id"], {"lr": "0.1"})
         self.client.log_metric(run["id"], "accuracy", 0.96, 1)
-        finished = self.client.finish(run["id"])
+        artifact = self.client.log_artifact(run["id"], "model.json", "artifacts/model.json", "model")
+        loaded = self.client.get_run(run["id"])
+        finished = self.client.finish(run["id"], notes="baseline")
         self.assertEqual(experiment["id"], "exp-1")
         self.assertEqual(run["name"], "run-a")
+        self.assertEqual(artifact["path"], "artifacts/model.json")
+        self.assertEqual(loaded["id"], "run-1")
         self.assertEqual(finished["status"], "completed")
+        self.assertEqual(finished["notes"], "baseline")
 
     def test_raises_the_api_error_message(self) -> None:
         with self.assertRaises(RuntimeError) as raised:
@@ -119,6 +137,17 @@ class StillkClientTests(unittest.TestCase):
             self.client.finish("run 1/a")
         paths = [item[1] for item in MockStillkHandler.requests]
         self.assertIn("/api/runs/run%201%2Fa/finish", paths)
+
+    def test_encodes_get_run_path_segments(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.client.get_run("run 1/a")
+        paths = [item[1] for item in MockStillkHandler.requests]
+        self.assertIn("/api/runs/run%201%2Fa", paths)
+
+    def test_wraps_connection_errors(self) -> None:
+        client = Stillk("http://127.0.0.1:1")
+        with self.assertRaises(RuntimeError):
+            client.experiments()
 
 
 if __name__ == "__main__":

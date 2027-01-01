@@ -1033,6 +1033,7 @@ impl Store {
     }
 
     pub fn model_history(&self, model_id: &str) -> Result<Vec<ModelEvent>> {
+        self.get_model(model_id)?;
         let mut stmt = self.conn.prepare(
             "SELECT id, model_id, version, action, detail, created_at FROM model_events
              WHERE model_id = ?1 ORDER BY created_at DESC",
@@ -1239,6 +1240,7 @@ impl Store {
         score: f64,
         detail: &Value,
     ) -> Result<DriftReport> {
+        self.get_deployment(deployment_id)?;
         let report = DriftReport {
             id: new_id(),
             deployment_id: deployment_id.to_string(),
@@ -1586,6 +1588,15 @@ impl Store {
     }
 
     pub fn activate_provider(&self, id: &str) -> Result<Provider> {
+        let exists: Option<i64> = self
+            .conn
+            .query_row("SELECT 1 FROM providers WHERE id = ?1", params![id], |_| {
+                Ok(1)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
         self.conn.execute("UPDATE providers SET active = 0", [])?;
         let changed = self
             .conn
@@ -1640,7 +1651,8 @@ impl Store {
                     })
                 },
             )
-            .map_err(|_| EngineError::msg("provider não encontrado"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("provider não encontrado"))
     }
 
     pub fn record_provider_usage(
@@ -1650,7 +1662,7 @@ impl Store {
         limit: Option<i64>,
         remaining: Option<i64>,
     ) -> Result<()> {
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE providers SET
                tokens_used = tokens_used + ?1,
                usage_limit = COALESCE(?2, usage_limit),
@@ -1658,6 +1670,9 @@ impl Store {
              WHERE id = ?4",
             params![tokens.max(0), limit, remaining, id],
         )?;
+        if changed == 0 {
+            return Err(EngineError::msg("provider não encontrado"));
+        }
         Ok(())
     }
 
@@ -1764,7 +1779,8 @@ impl Store {
                     })
                 },
             )
-            .map_err(|_| EngineError::msg("conexão de repositório não encontrada"))
+            .optional()?
+            .ok_or_else(|| EngineError::msg("conexão de repositório não encontrada"))
     }
 
     pub fn save_repo_host(
@@ -2228,5 +2244,61 @@ mod tests {
         assert_eq!(finished.status, "done");
         assert!(missing_chat.to_string().contains("chat não encontrado"));
         assert!(missing_agent.to_string().contains("agente não encontrado"));
+    }
+
+    #[test]
+    fn missing_provider_activation_keeps_the_active_provider() {
+        let (dir, store) = temp_store("activate-missing");
+        let saved = store
+            .save_provider(
+                "openai",
+                "lab",
+                "https://api.openai.com/v1",
+                "secret-key",
+                "gpt",
+                "openai",
+            )
+            .unwrap();
+        store.activate_provider(&saved.id).unwrap();
+        let missing = store.activate_provider("missing").unwrap_err();
+        let providers = store.list_providers().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing.to_string().contains("provider não encontrado"));
+        assert_eq!(providers.len(), 1);
+        assert!(providers[0].active);
+    }
+
+    #[test]
+    fn rejects_missing_history_drift_and_provider_usage() {
+        let (dir, store) = temp_store("missing-writes");
+        let missing_history = store.model_history("missing").unwrap_err();
+        let missing_drift = store
+            .save_drift("missing", 0.2, &json!({"score": 0.2}))
+            .unwrap_err();
+        let missing_usage = store
+            .record_provider_usage("missing", 12, None, None)
+            .unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing_history
+            .to_string()
+            .contains("modelo não encontrado"));
+        assert!(missing_drift.to_string().contains("deploy não encontrado"));
+        assert!(missing_usage
+            .to_string()
+            .contains("provider não encontrado"));
+    }
+
+    #[test]
+    fn missing_provider_and_repo_host_lookups_stay_not_found() {
+        let (dir, store) = temp_store("missing-auth");
+        let missing_provider = store.provider_auth("missing").unwrap_err();
+        let missing_host = store.repo_host_auth("missing").unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing_provider
+            .to_string()
+            .contains("provider não encontrado"));
+        assert!(missing_host
+            .to_string()
+            .contains("conexão de repositório não encontrada"));
     }
 }
